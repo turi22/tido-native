@@ -686,6 +686,10 @@ private fun TidoAppRoot(
             }
         }
 
+        LaunchedEffect(showFullPlayer, pState.currentTrack?.id) {
+            if (showFullPlayer && pState.currentTrack != null) loadLyrics(force = false)
+        }
+
         FullPlayerOverlay(
             visible = showFullPlayer,
             state = pState,
@@ -699,7 +703,15 @@ private fun TidoAppRoot(
             onPrev = { player.playPrevious() },
             onSeek = { player.seekToMs(it) },
             onToggleShuffle = { player.toggleShuffle() },
-            onCycleRepeat = { player.cycleRepeat() },
+            onCycleRepeat = {
+                val msg = when (player.cycleRepeat()) {
+                    id.thuhri.tido.player.RepeatMode.OFF -> "Loop mati (berhenti di akhir)"
+                    id.thuhri.tido.player.RepeatMode.ALL -> "Loop: Ulangi semua lagu"
+                    id.thuhri.tido.player.RepeatMode.ONE -> "Loop: Ulangi 1 lagu"
+                    id.thuhri.tido.player.RepeatMode.RADIO -> "Putar semua • Autoplay Radio aktif"
+                }
+                onToast(msg)
+            },
             onOpenLyrics = { showLyrics = true },
             onOpenQueue = { showQueueSheet = true },
             onOpenQuality = { showQualitySheet = true },
@@ -711,7 +723,8 @@ private fun TidoAppRoot(
                             is ApiResult.Success -> {
                                 if (r.data.isNotEmpty()) {
                                     player.appendQueue(r.data)
-                                    onToast("Ditambahkan ${r.data.size} lagu radio ke antrean")
+                                    player.setRepeatMode(id.thuhri.tido.player.RepeatMode.RADIO)
+                                    onToast("Ditambahkan ${r.data.size} lagu radio • Autoplay aktif")
                                 }
                             }
                             is ApiResult.Error -> onToast(r.message)
@@ -721,7 +734,9 @@ private fun TidoAppRoot(
                 }
             },
             onAddToPlaylist = { playlistTargetTrack = pState.currentTrack },
-            onOpenPeq = { showPeqModal = true }
+            onOpenPeq = { showPeqModal = true },
+            lyrics = lyricsData,
+            lyricsLoading = lyricsLoading
         )
 
         LyricsOverlay(

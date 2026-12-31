@@ -120,6 +120,8 @@ import kotlin.math.abs
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.text.withStyle
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
@@ -1349,7 +1351,9 @@ fun FullPlayerOverlay(
     onStartRadio: () -> Unit,
     onAddToPlaylist: () -> Unit,
     onOpenPeq: (() -> Unit)? = null,
-    onDownload: (() -> Unit)? = null
+    onDownload: (() -> Unit)? = null,
+    lyrics: LyricsData? = null,
+    lyricsLoading: Boolean = false
 ) {
     AnimatedVisibility(
         visible = visible && state.currentTrack != null,
@@ -1360,6 +1364,15 @@ fun FullPlayerOverlay(
         val accent = remember(state.ambient) { eqAccentColor(state.ambient) }
         val accentSoft = remember(state.ambient) { fpAccentSoftColor(state.ambient) }
         val accentFg = remember(state.ambient) { fpAccentFgColor(state.ambient) }
+        val fpCtx = androidx.compose.ui.platform.LocalContext.current
+        val fpPrefs = remember(fpCtx) { fpCtx.getSharedPreferences("tido_ui", android.content.Context.MODE_PRIVATE) }
+        var stripMode by remember { mutableStateOf(fpPrefs.getString("fp_strip_mode", "lyrics") ?: "lyrics") }
+        var showMoreModal by remember { mutableStateOf(false) }
+        val setStripMode: (String) -> Unit = { mode ->
+            val safe = if (mode == "viz") "viz" else "lyrics"
+            stripMode = safe
+            fpPrefs.edit().putString("fp_strip_mode", safe).apply()
+        }
         val accentDark = remember(accent) {
             Color(
                 red = (accent.red * 0.35f).coerceIn(0f, 1f),
@@ -1435,10 +1448,10 @@ fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x33000000))
-                            .border(0.8.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
+                            .background(accent.copy(alpha = 0.22f))
+                            .border(0.8.dp, accent.copy(alpha = 0.44f), RoundedCornerShape(999.dp))
                             .clickable(onClick = onOpenQuality)
-                            .padding(horizontal = 10.dp, vertical = 5.dp)
+                            .padding(horizontal = 10.dp, vertical = 4.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -1457,18 +1470,33 @@ fun FullPlayerOverlay(
                                         drawCircle(color = accentSoft, radius = size.minDimension / 2f)
                                     }
                             )
-                            Spacer(Modifier.width(5.dp))
-                            Text(
-                                state.activeQualityBadge.ifBlank { state.selectedQuality.shortLabel }.uppercase(),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.ExtraBold,
-                                color = Color.White
-                            )
+                            Spacer(Modifier.width(6.dp))
+                            Column(horizontalAlignment = Alignment.Start) {
+                                Text(
+                                    state.activeQualityBadge.ifBlank { state.selectedQuality.shortLabel }.uppercase(),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    color = accentSoft,
+                                    lineHeight = 11.sp,
+                                    maxLines = 1
+                                )
+                                if (state.activeQualityDetail.isNotBlank()) {
+                                    Text(
+                                        state.activeQualityDetail,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = accentSoft.copy(alpha = 0.85f),
+                                        lineHeight = 10.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                Spacer(Modifier.weight(0.55f))
+                Spacer(Modifier.weight(0.32f))
 
                 // Case + piringan vinyl + tumpukan kartu miring
                 VinylCoverStack(
@@ -1483,7 +1511,7 @@ fun FullPlayerOverlay(
                     )
                 }
 
-                Spacer(Modifier.weight(0.58f))
+                Spacer(Modifier.weight(0.28f))
 
                 // Metadata + Action Pill
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -1519,11 +1547,24 @@ fun FullPlayerOverlay(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        IconButton(onClick = onOpenLyrics, modifier = Modifier.size(36.dp)) {
-                            Icon(TidoIcons.Lyrics, "Lirik", tint = Color.White, modifier = Modifier.size(19.dp))
+                        val isViz = stripMode == "viz"
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(CircleShape)
+                                .background(if (isViz) accent.copy(alpha = 0.24f) else Color.Transparent)
+                                .clickable { setStripMode(if (isViz) "lyrics" else "viz") },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                if (isViz) TidoIcons.Lyrics else VisualizerBarsIcon,
+                                if (isViz) "Tampilkan lirik" else "Tampilkan visualisasi",
+                                tint = if (isViz) accentSoft else Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
                         }
-                        IconButton(onClick = onAddToPlaylist, modifier = Modifier.size(36.dp)) {
-                            Icon(TidoIcons.MoreVert, "Opsi", tint = Color.White, modifier = Modifier.size(19.dp))
+                        IconButton(onClick = { showMoreModal = true }, modifier = Modifier.size(36.dp)) {
+                            Icon(MoreHorizIcon, "Opsi pemutar", tint = Color.White, modifier = Modifier.size(19.dp))
                         }
                     }
                 }
@@ -1532,7 +1573,23 @@ fun FullPlayerOverlay(
                     Text(state.errorMessage, color = Color(0xFFFCA5A5), fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
+
+                FpLyricsVizStrip(
+                    visible = visible,
+                    stripMode = stripMode,
+                    isPlaying = state.isPlaying,
+                    currentTrackId = track.id,
+                    lyrics = lyrics,
+                    lyricsLoading = lyricsLoading,
+                    posMs = pos,
+                    accentColor = accent,
+                    softColor = accentSoft,
+                    onOpenLyrics = onOpenLyrics,
+                    modifier = Modifier.fillMaxWidth().height(90.dp)
+                )
+
+                Spacer(Modifier.height(8.dp))
 
                 // Pakai exact palet dari web_player.html (--fp-accent & --fp-accent-soft)
                 val accentGlow = accent
@@ -1811,11 +1868,18 @@ fun FullPlayerOverlay(
                                     }
                             )
                         }
+                        val isRadioMode = state.repeatMode == RepeatMode.RADIO
+                        val loopDesc = when (state.repeatMode) {
+                            RepeatMode.OFF -> "Loop: Mati"
+                            RepeatMode.ALL -> "Loop: Semua"
+                            RepeatMode.ONE -> "Loop: 1 lagu"
+                            RepeatMode.RADIO -> "Autoplay Radio"
+                        }
                         Box(contentAlignment = Alignment.Center) {
                             IconButton(onClick = onCycleRepeat) {
                                 Icon(
-                                    TidoIcons.Repeat,
-                                    "Ulangi",
+                                    if (isRadioMode) ArrowRightIcon else TidoIcons.Repeat,
+                                    loopDesc,
                                     tint = if (repeatActive) accentCore else TidoColors.TextDim,
                                     modifier = Modifier.size(21.dp)
                                 )
@@ -1850,11 +1914,11 @@ fun FullPlayerOverlay(
                     }
                 }
 
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(10.dp))
 
                 // Baris bawah: Radio | Unduh | Equalizer
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     PlayerPillButton(TidoIcons.Radio, "Radio", Modifier.weight(1f), onStartRadio)
@@ -1865,9 +1929,559 @@ fun FullPlayerOverlay(
                         PlayerPillButton(PeqIcons.Equalizer, "Equalizer", Modifier.weight(1f), onOpenPeq)
                     }
                 }
+
+                // Indikator 2 titik bawah (Pemutar / Daftar Putar)
+                Row(
+                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 18.dp, height = 5.dp)
+                            .drawBehind {
+                                drawRoundRect(
+                                    color = accent.copy(alpha = 0.42f),
+                                    topLeft = Offset(-2.dp.toPx(), -2.dp.toPx()),
+                                    size = androidx.compose.ui.geometry.Size(size.width + 4.dp.toPx(), size.height + 4.dp.toPx()),
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(99.dp.toPx(), 99.dp.toPx())
+                                )
+                                drawRoundRect(
+                                    color = accent,
+                                    size = size,
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(99.dp.toPx(), 99.dp.toPx())
+                                )
+                            }
+                    )
+                    Box(
+                        modifier = Modifier
+                            .size(6.dp)
+                            .clip(CircleShape)
+                            .background(Color.White.copy(alpha = 0.30f))
+                            .clickable(onClick = onOpenQueue)
+                    )
+                }
+            }
+
+            if (showMoreModal) {
+                FpMoreModal(
+                    stripMode = stripMode,
+                    qualityText = state.activeQualityDetail.ifBlank { state.activeQualityBadge.ifBlank { state.selectedQuality.shortLabel } },
+                    accentColor = accent,
+                    accentSoft = accentSoft,
+                    accentFg = accentFg,
+                    onSelectStrip = { setStripMode(it) },
+                    onOpenLyrics = {
+                        showMoreModal = false
+                        onOpenLyrics()
+                    },
+                    onAddToPlaylist = {
+                        showMoreModal = false
+                        onAddToPlaylist()
+                    },
+                    onOpenQuality = {
+                        showMoreModal = false
+                        onOpenQuality()
+                    },
+                    onDismiss = { showMoreModal = false }
+                )
             }
         }
     }
+}
+
+@Composable
+private fun FpLyricsVizStrip(
+    visible: Boolean,
+    stripMode: String,
+    isPlaying: Boolean,
+    currentTrackId: String,
+    lyrics: LyricsData?,
+    lyricsLoading: Boolean,
+    posMs: Long,
+    accentColor: Color,
+    softColor: Color,
+    onOpenLyrics: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    if (stripMode == "viz") {
+        FpSpectrumVisualizer(
+            visible = visible,
+            isPlaying = isPlaying,
+            accentColor = accentColor,
+            softColor = softColor,
+            modifier = modifier
+        )
+        return
+    }
+
+    val validLyrics = if (lyrics != null && (lyrics.trackId.isBlank() || lyrics.trackId == currentTrackId)) lyrics else null
+    val staleTrack = lyrics != null && lyrics.trackId.isNotBlank() && lyrics.trackId != currentTrackId
+    val lines = validLyrics?.lines.orEmpty()
+    val plainLines = remember(validLyrics?.plain) {
+        validLyrics?.plain.orEmpty().lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+    }
+    val dir = if (validLyrics?.rtl == true) LayoutDirection.Rtl else LayoutDirection.Ltr
+
+    val activeIdx = remember(lines, posMs) {
+        var found = -1
+        for (i in lines.indices) {
+            if (posMs >= lines[i].startMs - 80L) found = i else break
+        }
+        found
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onOpenLyrics),
+        contentAlignment = Alignment.CenterStart
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides dir) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                when {
+                    (lyricsLoading && validLyrics == null) || staleTrack -> {
+                        Text(
+                            "Memuat lirik...",
+                            fontSize = 13.5.sp,
+                            color = Color.White.copy(alpha = 0.45f),
+                            maxLines = 1
+                        )
+                    }
+                    lines.isNotEmpty() -> {
+                        if (activeIdx >= 0) {
+                            val cur = lines[activeIdx]
+                            if (cur.words.isNotEmpty()) {
+                                val lit = buildAnnotatedString {
+                                    cur.words.forEachIndexed { wi, w ->
+                                        val col = if (posMs >= w.startMs - 40L) Color.White else Color.White.copy(alpha = 0.48f)
+                                        withStyle(SpanStyle(color = col)) {
+                                            append(w.text)
+                                            if (wi < cur.words.lastIndex && !w.text.endsWith(" ")) append(" ")
+                                        }
+                                    }
+                                }
+                                Text(
+                                    lit,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Text(
+                                    cur.text,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            lines.getOrNull(activeIdx + 1)?.let {
+                                Text(
+                                    it.text,
+                                    fontSize = 13.5.sp,
+                                    color = Color.White.copy(alpha = 0.48f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            lines.getOrNull(activeIdx + 2)?.let {
+                                Text(
+                                    it.text,
+                                    fontSize = 13.5.sp,
+                                    color = Color.White.copy(alpha = 0.30f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        } else {
+                            lines.take(3).forEachIndexed { idx, ln ->
+                                val a = when (idx) { 0 -> 0.58f; 1 -> 0.40f; else -> 0.25f }
+                                Text(
+                                    ln.text,
+                                    fontSize = 13.5.sp,
+                                    color = Color.White.copy(alpha = a),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    plainLines.isNotEmpty() -> {
+                        plainLines.take(3).forEachIndexed { idx, txt ->
+                            val a = when (idx) { 0 -> 0.85f; 1 -> 0.48f; else -> 0.30f }
+                            Text(
+                                txt,
+                                fontSize = if (idx == 0) 14.5.sp else 13.5.sp,
+                                fontWeight = if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
+                                color = Color.White.copy(alpha = a),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    else -> {
+                        Text(
+                            "Ketuk untuk membuka lirik",
+                            fontSize = 13.sp,
+                            color = Color.White.copy(alpha = 0.38f),
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FpSpectrumVisualizer(
+    visible: Boolean,
+    isPlaying: Boolean,
+    accentColor: Color,
+    softColor: Color,
+    modifier: Modifier = Modifier
+) {
+    val bands = 32
+    val target = remember { FloatArray(bands) }
+    val bars = remember { FloatArray(bands) }
+    val peaks = remember { FloatArray(bands) }
+    val peakVel = remember { FloatArray(bands) }
+    var frameTick by remember { mutableStateOf(0) }
+
+    LaunchedEffect(visible, isPlaying) {
+        if (!visible) return@LaunchedEffect
+        var lastNanos = 0L
+        while (true) {
+            var shouldKeepRunning = isPlaying
+            withFrameNanos { nanos ->
+                val dt = if (lastNanos == 0L) (1f / 60f) else ((nanos - lastNanos) / 1_000_000_000f).coerceIn(0.001f, 0.05f)
+                lastNanos = nanos
+
+                if (isPlaying) {
+                    SpectrumBridge.readInto(target)
+                } else {
+                    target.fill(0f)
+                }
+
+                val atkAlpha = 1f - kotlin.math.exp(-dt / 0.032f)
+                val relAlpha = 1f - kotlin.math.exp(-dt / 0.135f)
+                var maxAny = 0f
+
+                for (i in 0 until bands) {
+                    val tgt = target[i].coerceIn(0f, 1f)
+                    val cur = bars[i]
+                    val next = cur + (tgt - cur) * (if (tgt > cur) atkAlpha else relAlpha)
+                    bars[i] = if (next < 0.001f) 0f else next
+
+                    if (bars[i] >= peaks[i]) {
+                        peaks[i] = bars[i]
+                        peakVel[i] = 0f
+                    } else {
+                        peakVel[i] += dt * 1.15f
+                        peaks[i] = (peaks[i] - peakVel[i] * dt).coerceAtLeast(bars[i])
+                    }
+                    if (bars[i] > maxAny) maxAny = bars[i]
+                    if (peaks[i] > maxAny) maxAny = peaks[i]
+                }
+
+                if (isPlaying || maxAny > 0.004f) {
+                    frameTick += 1
+                    shouldKeepRunning = true
+                } else {
+                    frameTick += 1
+                    shouldKeepRunning = false
+                }
+            }
+            if (!shouldKeepRunning) break
+        }
+    }
+
+    Spacer(
+        modifier = modifier.drawBehind {
+            val _tick = frameTick // memicu redraw per frame
+            if (_tick < 0) return@drawBehind
+            val w = size.width
+            val h = size.height
+            if (w < 10f || h < 16f) return@drawBehind
+
+            val slot = w / bands
+            val gap = (slot * 0.42f).coerceIn(3.5.dp.toPx(), 5.2.dp.toPx())
+            val bw = ((w - gap * (bands - 1)) / bands).coerceAtLeast(2.dp.toPx())
+            val radius = minOf(bw * 0.42f, 3.dp.toPx())
+            val reflectH = (h * 0.22f).coerceIn(13.dp.toPx(), 20.dp.toPx())
+            val refGap = 2.5.dp.toPx()
+            val padTop = 7.dp.toPx()
+            val baseY = h - reflectH - refGap
+            val usableH = (baseY - padTop).coerceAtLeast(16.dp.toPx())
+
+            val tipColor = androidx.compose.ui.graphics.lerp(softColor, Color(0xFFFFFDF8), 0.62f)
+            val capColor = androidx.compose.ui.graphics.lerp(softColor, Color.White, 0.72f)
+
+            val barBrush = Brush.verticalGradient(
+                0.00f to tipColor,
+                0.38f to softColor,
+                0.78f to accentColor,
+                1.00f to accentColor.copy(alpha = 0.34f),
+                startY = baseY - usableH,
+                endY = baseY
+            )
+            val refBrush = Brush.verticalGradient(
+                0.00f to softColor.copy(alpha = 0.26f),
+                0.55f to accentColor.copy(alpha = 0.11f),
+                1.00f to Color.Transparent,
+                startY = baseY + refGap,
+                endY = baseY + refGap + reflectH
+            )
+
+            // Garis refleksi tipis
+            drawRect(
+                color = Color.White.copy(alpha = 0.08f),
+                topLeft = Offset(0f, baseY + refGap * 0.45f),
+                size = androidx.compose.ui.geometry.Size(w, 0.7.dp.toPx())
+            )
+
+            val crMain = androidx.compose.ui.geometry.CornerRadius(radius, radius)
+            val crRef = androidx.compose.ui.geometry.CornerRadius(radius * 0.8f, radius * 0.8f)
+            val crCap = androidx.compose.ui.geometry.CornerRadius(1.dp.toPx(), 1.dp.toPx())
+            val capH = 2.dp.toPx()
+
+            for (i in 0 until bands) {
+                val x = i * (bw + gap)
+                val v = bars[i].coerceIn(0f, 1f)
+                val bh = v * usableH
+                if (bh > 1f) {
+                    drawRoundRect(
+                        brush = barBrush,
+                        topLeft = Offset(x, baseY - bh),
+                        size = androidx.compose.ui.geometry.Size(bw, bh),
+                        cornerRadius = crMain
+                    )
+                }
+                val rh = (v * reflectH).coerceAtMost(reflectH)
+                if (rh > 1f) {
+                    drawRoundRect(
+                        brush = refBrush,
+                        topLeft = Offset(x, baseY + refGap),
+                        size = androidx.compose.ui.geometry.Size(bw, rh),
+                        cornerRadius = crRef
+                    )
+                }
+                val pv = peaks[i].coerceIn(0f, 1f)
+                if (pv > 0.03f) {
+                    val py = (baseY - pv * usableH - 2.5.dp.toPx()).coerceAtLeast(1f)
+                    drawRoundRect(
+                        color = capColor.copy(alpha = 0.90f),
+                        topLeft = Offset(x, py),
+                        size = androidx.compose.ui.geometry.Size(bw, capH),
+                        cornerRadius = crCap
+                    )
+                }
+            }
+        }
+    )
+}
+
+@Composable
+private fun FpMoreModal(
+    stripMode: String,
+    qualityText: String,
+    accentColor: Color,
+    accentSoft: Color,
+    accentFg: Color,
+    onSelectStrip: (String) -> Unit,
+    onOpenLyrics: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onOpenQuality: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0x99060912))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth(0.86f)
+                .clip(RoundedCornerShape(22.dp))
+                .background(Color(0xEE141824))
+                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
+                .clickable(enabled = false) {}
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "Opsi Pemutar",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    modifier = Modifier.weight(1f)
+                )
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("×", fontSize = 18.sp, color = Color.White.copy(alpha = 0.85f))
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Tampilan Area Tengah",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TidoColors.TextSecondary
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("viz" to "Visualizer", "lyrics" to "Lirik").forEach { (key, label) ->
+                        val active = stripMode == key
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (active) accentColor else Color.Transparent)
+                                .clickable { onSelectStrip(key) }
+                                .padding(vertical = 9.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 13.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                color = if (active) accentFg else Color.White.copy(alpha = 0.78f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Tindakan",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = TidoColors.TextSecondary
+                )
+                FpMoreActionRow("Buka Lirik Penuh", "Tampilan lirik penuh layar", accentSoft, onOpenLyrics)
+                FpMoreActionRow("Tambah ke Playlist", "Simpan lagu ke daftar putar", accentSoft, onAddToPlaylist)
+                FpMoreActionRow("Kualitas Audio", qualityText, accentSoft, onOpenQuality)
+            }
+        }
+    }
+}
+
+@Composable
+private fun FpMoreActionRow(
+    title: String,
+    subtitle: String,
+    accentSoft: Color,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color.White.copy(alpha = 0.06f))
+            .border(0.8.dp, Color.White.copy(alpha = 0.09f), RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = Color.White)
+            if (subtitle.isNotBlank()) {
+                Text(subtitle, fontSize = 11.sp, color = accentSoft.copy(alpha = 0.78f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        Text("›", fontSize = 18.sp, color = Color.White.copy(alpha = 0.45f))
+    }
+}
+
+private val ArrowRightIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "TidoArrowRight",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.1f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(5f, 12f)
+            lineTo(19f, 12f)
+            moveTo(13f, 6f)
+            lineTo(19f, 12f)
+            lineTo(13f, 18f)
+        }
+    }.build()
+}
+
+private val VisualizerBarsIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "TidoVizBars",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.1f,
+            strokeLineCap = StrokeCap.Round
+        ) {
+            moveTo(5f, 10f); lineTo(5f, 15f)
+            moveTo(9.5f, 5f); lineTo(9.5f, 19f)
+            moveTo(14.5f, 8f); lineTo(14.5f, 16f)
+            moveTo(19f, 11f); lineTo(19f, 14f)
+        }
+    }.build()
+}
+
+private val MoreHorizIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "TidoMoreHoriz",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(fill = SolidColor(Color.White)) {
+            moveTo(6f, 12f)
+            arcTo(1.7f, 1.7f, 0f, true, true, 5.99f, 12f)
+            moveTo(12f, 12f)
+            arcTo(1.7f, 1.7f, 0f, true, true, 11.99f, 12f)
+            moveTo(18f, 12f)
+            arcTo(1.7f, 1.7f, 0f, true, true, 17.99f, 12f)
+        }
+    }.build()
 }
 
 private val DownloadIcon: ImageVector by lazy {

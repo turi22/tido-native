@@ -33,7 +33,7 @@ import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 
-enum class RepeatMode { OFF, ALL, ONE }
+enum class RepeatMode { OFF, ALL, ONE, RADIO }
 
 data class PlayerUiState(
     val currentTrack: TrackItem? = null,
@@ -227,14 +227,51 @@ class PlayerController(
         _state.update { it.copy(shuffle = !it.shuffle) }
     }
 
-    fun cycleRepeat() {
+    private var radioJob: kotlinx.coroutines.Job? = null
+
+    fun setRepeatMode(mode: RepeatMode) {
+        _state.update { it.copy(repeatMode = mode) }
+    }
+
+    fun cycleRepeat(): RepeatMode {
+        var nextMode = RepeatMode.OFF
         _state.update {
-            val next = when (it.repeatMode) {
+            nextMode = when (it.repeatMode) {
                 RepeatMode.OFF -> RepeatMode.ALL
                 RepeatMode.ALL -> RepeatMode.ONE
-                RepeatMode.ONE -> RepeatMode.OFF
+                RepeatMode.ONE -> RepeatMode.RADIO
+                RepeatMode.RADIO -> RepeatMode.OFF
             }
-            it.copy(repeatMode = next)
+            it.copy(repeatMode = nextMode)
+        }
+        return nextMode
+    }
+
+    private fun loadMoreRadioAndPlay(seedId: String) {
+        if (radioJob?.isActive == true) return
+        radioJob = scope.launch {
+            when (val r = api.fetchRadio(seedId)) {
+                is ApiResult.Success -> {
+                    var targetIdx = -1
+                    _state.update { cur ->
+                        val existing = cur.queue.map { it.id }.toSet()
+                        val added = r.data.filter { it.id !in existing }
+                        if (added.isNotEmpty()) {
+                            targetIdx = cur.queue.size
+                            cur.copy(queue = cur.queue + added)
+                        } else {
+                            cur
+                        }
+                    }
+                    if (targetIdx >= 0) {
+                        playAtQueueIndex(targetIdx)
+                    }
+                }
+                is ApiResult.Unauthorized -> onUnauthorized()
+                is ApiResult.Error -> {
+                    _state.update { it.copy(errorMessage = r.message) }
+                }
+            }
         }
     }
 
@@ -253,6 +290,11 @@ class PlayerController(
             }
             s.currentIndex + 1 < s.queue.size -> s.currentIndex + 1
             s.repeatMode == RepeatMode.ALL || !autoAdvance -> 0
+            s.repeatMode == RepeatMode.RADIO -> {
+                val seed = s.currentTrack?.id
+                if (seed != null) loadMoreRadioAndPlay(seed)
+                return
+            }
             else -> return
         }
         playAtQueueIndex(nextIdx)
