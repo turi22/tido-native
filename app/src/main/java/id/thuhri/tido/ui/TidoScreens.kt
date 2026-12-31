@@ -1,6 +1,8 @@
 package id.thuhri.tido.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -1065,25 +1067,188 @@ fun MiniPlayerBar(
 
 @Composable
 fun BottomNavBar(selected: MainTab, onSelect: (MainTab) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().background(Color(0xEB0A0E18)).navigationBarsPadding()
-            .border(width = 0.5.dp, color = TidoColors.BorderSoft).padding(vertical = 8.dp),
-        horizontalArrangement = Arrangement.SpaceEvenly
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .navigationBarsPadding()
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .background(Color(0xE813161F))
+            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
     ) {
-        MainTab.entries.forEach { tab ->
-            val active = tab == selected
-            val icon = when (tab) {
-                MainTab.HOME -> TidoIcons.Home
-                MainTab.SEARCH -> TidoIcons.Search
-                MainTab.LIBRARY -> TidoIcons.Library
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MainTab.entries.forEach { tab ->
+                val active = tab == selected
+                val icon = when (tab) {
+                    MainTab.HOME -> TidoIcons.Home
+                    MainTab.SEARCH -> TidoIcons.Search
+                    MainTab.LIBRARY -> TidoIcons.Library
+                }
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (active) Color(0x24FFFFFF) else Color.Transparent)
+                        .clickable { onSelect(tab) }
+                        .padding(horizontal = 20.dp, vertical = 5.dp)
+                ) {
+                    Icon(
+                        icon,
+                        tab.label,
+                        tint = if (active) Color.White else TidoColors.TextDim,
+                        modifier = Modifier.size(21.dp)
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        tab.label,
+                        fontSize = 10.5.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) Color.White else TidoColors.TextDim
+                    )
+                }
             }
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onSelect(tab) }.padding(horizontal = 20.dp, vertical = 4.dp)
+        }
+    }
+}
+
+@Composable
+fun FloatingDockAndMiniPlayer(
+    selectedTab: MainTab,
+    compact: Boolean,
+    state: PlayerUiState,
+    positionProvider: () -> Long,
+    durationProvider: () -> Long,
+    onSelectTab: (MainTab) -> Unit,
+    onExpandDock: () -> Unit,
+    onOpenFull: () -> Unit,
+    onToggleLike: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onOpenQueue: () -> Unit,
+    onStartRadio: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeIcon = when (selectedTab) {
+        MainTab.HOME -> TidoIcons.Home
+        MainTab.SEARCH -> TidoIcons.Search
+        MainTab.LIBRARY -> TidoIcons.Library
+    }
+
+    AnimatedContent(
+        targetState = compact && state.currentTrack != null,
+        transitionSpec = {
+            (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 3 }) togetherWith
+                (fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 3 })
+        },
+        label = "floating_dock_mode",
+        modifier = modifier.fillMaxWidth()
+    ) { isCompact ->
+        if (isCompact) {
+            val track = state.currentTrack ?: return@AnimatedContent
+            val accent = remember(state.ambient) { eqAccentColor(state.ambient) }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Icon(icon, tab.label, tint = if (active) Color.White else TidoColors.TextDim, modifier = Modifier.size(22.dp))
-                Spacer(Modifier.height(3.dp))
-                Text(tab.label, fontSize = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, color = if (active) Color.White else TidoColors.TextDim)
+                // Tombol tab aktif (lingkaran) — ketuk untuk melebarkan kembali
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xEB151822))
+                        .border(1.dp, Color(0x2AFFFFFF), CircleShape)
+                        .clickable(onClick = onExpandDock),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(activeIcon, selectedTab.label, tint = Color.White, modifier = Modifier.size(21.dp))
+                }
+
+                // Mini player ringkas (kapsul)
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xEB151822))
+                        .border(1.dp, Color(0x2AFFFFFF), RoundedCornerShape(999.dp))
+                        .clickable(onClick = onOpenFull)
+                        .padding(start = 6.dp, end = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CoverImage(
+                        url = track.cover,
+                        circle = true,
+                        modifier = Modifier
+                            .size(36.dp)
+                            .border(0.8.dp, accent.copy(alpha = 0.55f), CircleShape)
+                    )
+                    Spacer(Modifier.width(9.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            track.title,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            track.artist,
+                            fontSize = 10.5.sp,
+                            color = TidoColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onTogglePlay, modifier = Modifier.size(34.dp)) {
+                        if (state.isBuffering) {
+                            CircularProgressIndicator(
+                                color = Color.White,
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else {
+                            Icon(
+                                if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play,
+                                "Putar/Jeda",
+                                tint = Color.White,
+                                modifier = Modifier.size(19.dp)
+                            )
+                        }
+                    }
+                    IconButton(onClick = onNext, modifier = Modifier.size(32.dp)) {
+                        Icon(TidoIcons.SkipNext, "Berikutnya", tint = Color.White, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        } else {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                MiniPlayerBar(
+                    state = state,
+                    positionProvider = positionProvider,
+                    durationProvider = durationProvider,
+                    onOpenFull = onOpenFull,
+                    onToggleLike = onToggleLike,
+                    onTogglePlay = onTogglePlay,
+                    onNext = onNext,
+                    onSeek = onSeek,
+                    onOpenQueue = onOpenQueue,
+                    onStartRadio = onStartRadio
+                )
+                BottomNavBar(
+                    selected = selectedTab,
+                    onSelect = onSelectTab
+                )
             }
         }
     }

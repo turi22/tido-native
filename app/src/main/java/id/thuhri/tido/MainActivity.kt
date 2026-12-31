@@ -52,7 +52,12 @@ import id.thuhri.tido.player.PlayerController
 import id.thuhri.tido.ui.AccountSheetContent
 import id.thuhri.tido.ui.AddToPlaylistDialog
 import id.thuhri.tido.ui.AmbientBackdropLayer
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import id.thuhri.tido.ui.BottomNavBar
+import id.thuhri.tido.ui.FloatingDockAndMiniPlayer
 import id.thuhri.tido.ui.CreatePlaylistDialog
 import id.thuhri.tido.ui.DetailScreen
 import id.thuhri.tido.ui.FullPlayerOverlay
@@ -334,6 +339,32 @@ private fun TidoAppRoot(
     }
 
     var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    var dockCompact by remember { mutableStateOf(false) }
+    var scrollAccum by remember { mutableStateOf(0f) }
+    val dockScrollConnection = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource
+            ): Offset {
+                val dy = consumed.y
+                if (dy < -8f) {
+                    scrollAccum = (scrollAccum + dy).coerceAtLeast(-240f)
+                    if (scrollAccum <= -28f) dockCompact = true
+                } else if (dy > 8f) {
+                    scrollAccum = (scrollAccum + dy).coerceAtMost(240f)
+                    if (scrollAccum >= 22f) dockCompact = false
+                }
+                // Jika sudah mentok atas (available.y > 0), selalu kembalikan ke mode full
+                if (available.y > 4f) {
+                    dockCompact = false
+                    scrollAccum = 0f
+                }
+                return Offset.Zero
+            }
+        }
+    }
     var homeData by remember { mutableStateOf<HomeData?>(null) }
     var homeLoading by remember { mutableStateOf(false) }
     var homeError by remember { mutableStateOf<String?>(null) }
@@ -515,7 +546,7 @@ private fun TidoAppRoot(
                 )
             }
 
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Box(modifier = Modifier.weight(1f).fillMaxWidth().nestedScroll(dockScrollConnection)) {
                 when {
                     showDetail -> DetailScreen(
                         detail = detailPayload,
@@ -611,24 +642,47 @@ private fun TidoAppRoot(
                     )
                 }
 
-                Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                    MiniPlayerBar(
-                        state = pState,
-                        positionProvider = { player.positionMsState.longValue },
-                        durationProvider = { player.durationMsState.longValue },
-                        onOpenFull = { showFullPlayer = true },
-                        onToggleLike = { pState.currentTrack?.let(onToggleLike) },
-                        onTogglePlay = { player.togglePlayPause() },
-                        onNext = { player.playNext() }
-                    )
-                    BottomNavBar(
-                        selected = currentTab,
-                        onSelect = { tab ->
-                            showDetail = false
-                            currentTab = tab
+                FloatingDockAndMiniPlayer(
+                    selectedTab = currentTab,
+                    compact = dockCompact,
+                    state = pState,
+                    positionProvider = { player.positionMsState.longValue },
+                    durationProvider = { player.durationMsState.longValue },
+                    onSelectTab = { tab ->
+                        showDetail = false
+                        currentTab = tab
+                        dockCompact = false
+                        scrollAccum = 0f
+                    },
+                    onExpandDock = {
+                        dockCompact = false
+                        scrollAccum = 0f
+                    },
+                    onOpenFull = { showFullPlayer = true },
+                    onToggleLike = { pState.currentTrack?.let(onToggleLike) },
+                    onTogglePlay = { player.togglePlayPause() },
+                    onNext = { player.playNext() },
+                    onSeek = { player.seekToMs(it) },
+                    onOpenQueue = { showQueueSheet = true },
+                    onStartRadio = {
+                        val tid = pState.currentTrack?.id
+                        if (tid != null) {
+                            scope.launch {
+                                when (val r = api.fetchRadio(tid)) {
+                                    is ApiResult.Success -> {
+                                        if (r.data.isNotEmpty()) {
+                                            player.appendQueue(r.data)
+                                            onToast("Ditambahkan ${r.data.size} lagu radio ke antrean")
+                                        }
+                                    }
+                                    is ApiResult.Error -> onToast(r.message)
+                                    is ApiResult.Unauthorized -> onLogout()
+                                }
+                            }
                         }
-                    )
-                }
+                    },
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
             }
         }
 
