@@ -59,7 +59,9 @@ import id.thuhri.tido.ui.FullPlayerOverlay
 import id.thuhri.tido.ui.HomeScreen
 import id.thuhri.tido.ui.LibraryScreen
 import id.thuhri.tido.ui.LoginScreen
+import androidx.compose.ui.platform.LocalContext
 import id.thuhri.tido.ui.LyricsOverlay
+import id.thuhri.tido.ui.PeqModalOverlay
 import id.thuhri.tido.ui.MainTab
 import id.thuhri.tido.ui.MiniPlayerBar
 import id.thuhri.tido.ui.QualitySheetContent
@@ -285,7 +287,14 @@ private fun TidoAppRoot(
     onToast: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
     val pState by player.state.collectAsState()
+    val audioPathTick by player.peqChangedTick.collectAsState()
+    var showPeqModal by remember { mutableStateOf(false) }
+    var peqEnabled by remember { mutableStateOf(AudioPathHelper.loadPeq(ctx).enabled) }
+    LaunchedEffect(audioPathTick) {
+        peqEnabled = AudioPathHelper.loadPeq(ctx).enabled
+    }
     var solidLite by remember { mutableStateOf(initialSolidLite) }
 
     if (loggedIn == null) {
@@ -469,11 +478,12 @@ private fun TidoAppRoot(
     }
 
     BackHandler(
-        enabled = playlistTargetTrack != null || showCreatePlaylist || showQueueSheet ||
+        enabled = showPeqModal || playlistTargetTrack != null || showCreatePlaylist || showQueueSheet ||
             showQualitySheet || showAccountSheet || showLyrics || showFullPlayer || showDetail ||
             currentTab != MainTab.HOME
     ) {
         when {
+            showPeqModal -> showPeqModal = false
             playlistTargetTrack != null -> playlistTargetTrack = null
             showCreatePlaylist -> showCreatePlaylist = false
             showQueueSheet -> showQueueSheet = false
@@ -499,7 +509,9 @@ private fun TidoAppRoot(
                     userInitial = (user?.displayName?.ifBlank { user.username } ?: "T").ifBlank { "T" }.first().uppercase(),
                     onRefresh = if (currentTab == MainTab.HOME) { { loadHome(forceRefresh = true) } } else null,
                     onQualityClick = { showQualitySheet = true },
-                    onAccountClick = { showAccountSheet = true }
+                    onAccountClick = { showAccountSheet = true },
+                    peqEnabled = peqEnabled,
+                    onPeqClick = { showPeqModal = true }
                 )
             }
 
@@ -654,7 +666,8 @@ private fun TidoAppRoot(
                     }
                 }
             },
-            onAddToPlaylist = { playlistTargetTrack = pState.currentTrack }
+            onAddToPlaylist = { playlistTargetTrack = pState.currentTrack },
+            onOpenPeq = { showPeqModal = true }
         )
 
         LyricsOverlay(
@@ -668,6 +681,16 @@ private fun TidoAppRoot(
             onReload = { loadLyrics(force = true) },
             onSeek = { player.seekToMs(it) },
             onClose = { showLyrics = false }
+        )
+
+        PeqModalOverlay(
+            visible = showPeqModal,
+            ambient = pState.ambient,
+            solidLite = solidLite,
+            audioPathTick = audioPathTick,
+            onApplyToService = { player.applyPeq() },
+            onPeqEnabledChanged = { peqEnabled = it },
+            onClose = { showPeqModal = false }
         )
 
         SheetOverlay(visible = showQueueSheet, onDismiss = { showQueueSheet = false }) {

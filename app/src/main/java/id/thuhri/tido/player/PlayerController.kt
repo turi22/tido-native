@@ -381,6 +381,7 @@ class PlayerController(
             "next" -> playNext(autoAdvance = false)
             "prev", "previous" -> playPrevious()
             "ended", "track_ended" -> playNext(autoAdvance = true)
+            "peqchanged" -> peqChangedTick.value += 1
             "error" -> {
                 val tid = obj.optString("trackId", _state.value.currentTrack?.id.orEmpty())
                 val needsRefresh = obj.optBoolean("needsRefresh", false)
@@ -401,6 +402,12 @@ class PlayerController(
                 _state.update { it.copy(isBuffering = false, errorMessage = msg) }
             }
         }
+    }
+
+    val peqChangedTick = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    fun applyPeq() {
+        sendCmd(PlaybackService.CMD_APPLY_PEQ, Bundle.EMPTY)
     }
 
     private fun sendCmd(action: String, args: Bundle) {

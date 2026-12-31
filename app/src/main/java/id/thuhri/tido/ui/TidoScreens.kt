@@ -286,7 +286,9 @@ fun TopBar(
     userInitial: String,
     onRefresh: (() -> Unit)?,
     onQualityClick: () -> Unit,
-    onAccountClick: () -> Unit
+    onAccountClick: () -> Unit,
+    peqEnabled: Boolean = false,
+    onPeqClick: (() -> Unit)? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -318,6 +320,28 @@ fun TopBar(
                 .padding(horizontal = 10.dp, vertical = 5.dp)
         ) {
             Text(qualityBadge, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = TidoColors.TextPrimary)
+        }
+        if (onPeqClick != null) {
+            Spacer(Modifier.width(6.dp))
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (peqEnabled) Color(0x382563EB) else Color(0x22FFFFFF))
+                    .border(
+                        1.dp,
+                        if (peqEnabled) Color(0xAA93C5FD) else TidoColors.BorderGlass,
+                        RoundedCornerShape(999.dp)
+                    )
+                    .clickable(onClick = onPeqClick)
+                    .padding(horizontal = 10.dp, vertical = 5.dp)
+            ) {
+                Text(
+                    "EQ",
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = if (peqEnabled) Color(0xFFBFDBFE) else TidoColors.TextPrimary
+                )
+            }
         }
         Spacer(Modifier.width(8.dp))
         Box(
@@ -916,7 +940,8 @@ fun FullPlayerOverlay(
     onOpenQueue: () -> Unit,
     onOpenQuality: () -> Unit,
     onStartRadio: () -> Unit,
-    onAddToPlaylist: () -> Unit
+    onAddToPlaylist: () -> Unit,
+    onOpenPeq: (() -> Unit)? = null
 ) {
     AnimatedVisibility(
         visible = visible && state.currentTrack != null,
@@ -996,6 +1021,9 @@ fun FullPlayerOverlay(
                     PlayerQuickChip(TidoIcons.Lyrics, "Lirik", onOpenLyrics)
                     PlayerQuickChip(TidoIcons.Radio, "Radio", onStartRadio)
                     PlayerQuickChip(TidoIcons.Queue, "Antrean", onOpenQueue)
+                    if (onOpenPeq != null) {
+                        PlayerQuickChip(PeqIcons.Equalizer, "Equalizer", onOpenPeq)
+                    }
                 }
             }
         }
@@ -1028,7 +1056,7 @@ private fun IsolatedSeekBar(positionProvider: () -> Long, durationProvider: () -
 private fun PlayerQuickChip(icon: ImageVector, label: String, onClick: () -> Unit) {
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 8.dp)
+        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp)
     ) {
         Icon(icon, label, tint = TidoColors.TextSecondary, modifier = Modifier.size(21.dp))
         Spacer(Modifier.height(4.dp))
