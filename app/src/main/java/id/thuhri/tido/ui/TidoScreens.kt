@@ -1335,6 +1335,7 @@ fun FloatingDockAndMiniPlayer(
 }
 
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 fun FullPlayerOverlay(
     visible: Boolean,
     state: PlayerUiState,
@@ -1523,7 +1524,7 @@ fun FullPlayerOverlay(
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    beyondViewportPageCount = 1
+                    beyondBoundsPageCount = 1
                 ) { page ->
                     if (page == 0) {
                         Column(
