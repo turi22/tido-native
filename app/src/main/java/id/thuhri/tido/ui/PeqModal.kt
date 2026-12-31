@@ -892,20 +892,11 @@ fun PeqModalOverlay(
                         }
                     }
 
-                    // 8. Horizontal Frequency Overview Rail
-                    PeqFreqRail(
-                        bands = cfg.bands,
-                        selectedBandIdx = selectedBandIdx,
-                        accent = accent,
-                        onSelectAndMove = { idx, newFreq ->
-                            selectedBandIdx = idx
-                            if (idx in cfg.bands.indices) {
-                                val next = cfg.bands.toMutableList()
-                                next[idx] = next[idx].copy(freq = newFreq.coerceIn(10.0, 24000.0))
-                                stageUpdate(cfg.copy(bands = next))
-                                scope.launch { bandListState.animateScrollToItem(idx) }
-                            }
-                        }
+                    // 8. Horizontal Scroll Slider for Band Cards
+                    PeqBandScrollSlider(
+                        listState = bandListState,
+                        itemCount = cfg.bands.size,
+                        accent = accent
                     )
 
                     // 9. Preset Lokal Card
@@ -2025,96 +2016,62 @@ private fun VerticalCapsuleSlider(
 }
 
 @Composable
-private fun PeqFreqRail(
-    bands: List<PeqBand>,
-    selectedBandIdx: Int,
-    accent: Color,
-    onSelectAndMove: (Int, Double) -> Unit
+private fun PeqBandScrollSlider(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    itemCount: Int,
+    accent: Color
 ) {
-    val minLog = log10(20.0)
-    val maxLog = log10(20000.0)
-    val curBands by rememberUpdatedState(bands)
-    val curCb by rememberUpdatedState(onSelectAndMove)
-    var activeDrag by remember { mutableIntStateOf(-1) }
+    val scope = rememberCoroutineScope()
+    val layoutInfo = listState.layoutInfo
+    val totalItems = itemCount.coerceAtLeast(1)
+    val visibleCount = layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
+    val maxIndex = (totalItems - visibleCount).coerceAtLeast(0)
+
+    val currentFraction = if (maxIndex <= 0) {
+        0f
+    } else {
+        val firstIdx = listState.firstVisibleItemIndex.toFloat()
+        val firstItemSize = layoutInfo.visibleItemsInfo.firstOrNull()?.size?.toFloat()?.coerceAtLeast(1f) ?: 1f
+        val offsetFrac = (listState.firstVisibleItemScrollOffset / firstItemSize).coerceIn(0f, 1f)
+        ((firstIdx + offsetFrac) / maxIndex.toFloat()).coerceIn(0f, 1f)
+    }
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(40.dp)
             .clip(RoundedCornerShape(12.dp))
             .background(Color(0xA611151E))
             .border(0.8.dp, Color(0x1EFFFFFF), RoundedCornerShape(12.dp))
-            .padding(horizontal = 14.dp)
-            .pointerInput(Unit) {
-                detectHorizontalDragGestures(
-                    onDragStart = { pos ->
-                        val w = size.width.toFloat().coerceAtLeast(1f)
-                        var best = -1
-                        var bestDx = 42f
-                        curBands.forEachIndexed { idx, b ->
-                            val bx = (((log10(b.freq.coerceIn(20.0, 20000.0)) - minLog) / (maxLog - minLog)) * w).toFloat()
-                            val d = abs(pos.x - bx)
-                            if (d < bestDx) {
-                                bestDx = d
-                                best = idx
-                            }
-                        }
-                        activeDrag = best
-                    },
-                    onDragEnd = { activeDrag = -1 },
-                    onDragCancel = { activeDrag = -1 },
-                    onHorizontalDrag = { change, _ ->
-                        if (activeDrag in curBands.indices) {
-                            change.consume()
-                            val w = size.width.toFloat().coerceAtLeast(1f)
-                            val frac = (change.position.x / w).coerceIn(0f, 1f)
-                            val freq = 10.0.pow(minLog + (maxLog - minLog) * frac)
-                            curCb(activeDrag, freq)
-                        }
-                    }
-                )
-            }
-            .pointerInput(Unit) {
-                detectTapGestures { pos ->
-                    val w = size.width.toFloat().coerceAtLeast(1f)
-                    var best = -1
-                    var bestDx = 48f
-                    curBands.forEachIndexed { idx, b ->
-                        val bx = (((log10(b.freq.coerceIn(20.0, 20000.0)) - minLog) / (maxLog - minLog)) * w).toFloat()
-                        val d = abs(pos.x - bx)
-                        if (d < bestDx) {
-                            bestDx = d
-                            best = idx
-                        }
-                    }
-                    if (best >= 0) curCb(best, curBands[best].freq)
-                }
-            }
+            .padding(horizontal = 10.dp, vertical = 2.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val midY = size.height / 2f
-            drawLine(
-                color = Color(0x28FFFFFF),
-                start = Offset(0f, midY),
-                end = Offset(size.width, midY),
-                strokeWidth = 2f,
-                cap = StrokeCap.Round
-            )
-            bands.forEachIndexed { idx, b ->
-                val x = (((log10(b.freq.coerceIn(20.0, 20000.0)) - minLog) / (maxLog - minLog)) * size.width).toFloat()
-                val sel = idx == selectedBandIdx
-                if (sel) {
-                    drawCircle(color = accent.copy(alpha = 0.28f), radius = 14f, center = Offset(x, midY))
-                    drawCircle(color = Color.White, radius = 6.5f, center = Offset(x, midY))
-                } else {
-                    drawCircle(
-                        color = if (b.on) accent.copy(alpha = 0.78f) else Color(0x40FFFFFF),
-                        radius = 4f,
-                        center = Offset(x, midY)
-                    )
+        Slider(
+            value = currentFraction,
+            onValueChange = { frac ->
+                if (maxIndex > 0) {
+                    val targetFloat = (frac.coerceIn(0f, 1f) * maxIndex.toFloat())
+                    val targetIdx = targetFloat.toInt().coerceIn(0, maxIndex)
+                    val firstItemSize = layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0
+                    val targetOffset = ((targetFloat - targetIdx) * firstItemSize).toInt().coerceAtLeast(0)
+                    scope.launch {
+                        listState.scrollToItem(targetIdx, targetOffset)
+                    }
                 }
-            }
-        }
+            },
+            valueRange = 0f..1f,
+            enabled = maxIndex > 0,
+            colors = SliderDefaults.colors(
+                thumbColor = Color.White,
+                activeTrackColor = accent,
+                inactiveTrackColor = Color(0x30FFFFFF),
+                disabledThumbColor = Color(0x55FFFFFF),
+                disabledActiveTrackColor = Color(0x28FFFFFF),
+                disabledInactiveTrackColor = Color(0x1AFFFFFF)
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(30.dp)
+        )
     }
 }
 
