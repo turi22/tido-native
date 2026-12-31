@@ -362,7 +362,7 @@ class PlayerController(
         ambientJob = scope.launch {
             val bmp = api.fetchCoverBitmap(coverUrl, targetPx = 96) ?: return@launch
             val amb = withContext(Dispatchers.Default) {
-                val res = AmbientBlur.generate(bmp, size = 48, radius = 6, passes = 3)
+                val res = AmbientBlur.generate(bmp)
                 bmp.recycle()
                 res
             }
