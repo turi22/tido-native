@@ -844,52 +844,220 @@ fun MiniPlayerBar(
     onOpenFull: () -> Unit,
     onToggleLike: () -> Unit,
     onTogglePlay: () -> Unit,
-    onNext: () -> Unit
+    onNext: () -> Unit,
+    onSeek: (Long) -> Unit = {},
+    onOpenQueue: () -> Unit = {},
+    onStartRadio: () -> Unit = {}
 ) {
     val track = state.currentTrack ?: return
-    val shape = RoundedCornerShape(16.dp)
+    val accent = remember(state.ambient) { eqAccentColor(state.ambient) }
+    val shape = RoundedCornerShape(20.dp)
+    val dur = durationProvider().coerceAtLeast(1L)
+    val pos = positionProvider().coerceIn(0L, dur)
+    var dragging by remember { mutableStateOf(false) }
+    var dragFrac by remember { mutableFloatStateOf(0f) }
+    val sliderVal = if (dragging) dragFrac else (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 10.dp, vertical = 6.dp)
             .clip(shape)
-            .background(TidoColors.MiniGlassBg, shape)
-            .border(1.dp, TidoColors.BorderGlass, shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        Color(0xE81C1E26),
+                        Color(0xF012141A)
+                    )
+                ),
+                shape
+            )
+            .background(
+                Brush.horizontalGradient(
+                    listOf(
+                        accent.copy(alpha = 0.14f),
+                        Color.Transparent,
+                        accent.copy(alpha = 0.08f)
+                    )
+                ),
+                shape
+            )
+            .border(1.dp, Color(0x28FFFFFF), shape)
             .clickable(onClick = onOpenFull)
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 10.dp)
+        ) {
+            // Baris 1: Cover + Judul/Artis + Pill Kualitas | Play/Pause + Next
             Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 7.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                CoverImage(url = track.cover, modifier = Modifier.size(42.dp))
-                Spacer(Modifier.width(10.dp))
+                CoverImage(
+                    url = track.cover,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .border(0.8.dp, Color(0x26FFFFFF), RoundedCornerShape(12.dp))
+                )
+                Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
-                    Text(track.title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = TidoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(track.artist, fontSize = 11.5.sp, color = TidoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                        if (state.activeQualityBadge.isNotBlank()) {
-                            Spacer(Modifier.width(6.dp))
-                            Text(state.activeQualityBadge, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF93C5FD))
+                    Text(
+                        track.title,
+                        fontSize = 14.5.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = Color.White,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(Modifier.height(1.dp))
+                    Text(
+                        track.artist,
+                        fontSize = 12.sp,
+                        color = TidoColors.TextMuted,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val qText = state.activeQualityDetail.ifBlank { state.activeQualityBadge }
+                    if (qText.isNotBlank()) {
+                        Spacer(Modifier.height(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(Color(0x33000000))
+                                .border(0.7.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 8.dp, vertical = 2.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(accent)
+                                )
+                                Spacer(Modifier.width(5.dp))
+                                Text(
+                                    qText.uppercase(),
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color(0xFFE2E8F0),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
-                IconButton(onClick = onToggleLike, modifier = Modifier.size(34.dp)) {
-                    Icon(if (state.isLiked) TidoIcons.HeartFilled else TidoIcons.HeartOutline, "Suka", tint = if (state.isLiked) Color(0xFFF43F5E) else TidoColors.TextSecondary, modifier = Modifier.size(19.dp))
-                }
-                IconButton(onClick = onTogglePlay, modifier = Modifier.size(36.dp)) {
-                    if (state.isBuffering) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
-                    else Icon(if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play, "Putar/Jeda", tint = Color.White, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.22f))
+                        .border(1.dp, accent.copy(alpha = 0.45f), CircleShape)
+                        .clickable(onClick = onTogglePlay),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (state.isBuffering) {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    } else {
+                        Icon(
+                            if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play,
+                            "Putar/Jeda",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
                 IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
                     Icon(TidoIcons.SkipNext, "Berikutnya", tint = Color.White, modifier = Modifier.size(20.dp))
                 }
             }
-            Canvas(modifier = Modifier.fillMaxWidth().height(2.5.dp)) {
-                val dur = durationProvider().coerceAtLeast(1L)
-                val frac = (positionProvider().toFloat() / dur.toFloat()).coerceIn(0f, 1f)
-                drawLine(Color(0x28FFFFFF), Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = size.height)
-                drawLine(Color(0xFF60A5FA), Offset(0f, size.height / 2f), Offset(size.width * frac, size.height / 2f), strokeWidth = size.height, cap = StrokeCap.Round)
+
+            Spacer(Modifier.height(6.dp))
+
+            // Baris 2: Waktu kiri - Slider - Waktu kanan
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    formatDurationMs(if (dragging) (dragFrac * dur).toLong() else pos),
+                    fontSize = 10.sp,
+                    color = TidoColors.TextMuted
+                )
+                Slider(
+                    value = sliderVal,
+                    onValueChange = {
+                        dragging = true
+                        dragFrac = it
+                    },
+                    onValueChangeFinished = {
+                        onSeek((dragFrac * dur).toLong())
+                        dragging = false
+                    },
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color.White,
+                        activeTrackColor = accent,
+                        inactiveTrackColor = Color(0x33FFFFFF)
+                    ),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(22.dp)
+                        .padding(horizontal = 6.dp)
+                )
+                Text(
+                    formatDurationMs(dur),
+                    fontSize = 10.sp,
+                    color = TidoColors.TextMuted
+                )
+            }
+
+            Spacer(Modifier.height(4.dp))
+
+            // Baris 3: Pill Antrean (kiri) | Radio & Download (kanan)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0x22FFFFFF))
+                        .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(999.dp))
+                        .clickable(onClick = onOpenQueue)
+                        .padding(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(TidoIcons.Queue, "Antrean", tint = Color.White, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            state.queue.size.toString(),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                    }
+                }
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onStartRadio, modifier = Modifier.size(30.dp)) {
+                    Icon(TidoIcons.Radio, "Radio", tint = TidoColors.TextSecondary, modifier = Modifier.size(17.dp))
+                }
+                Spacer(Modifier.width(2.dp))
+                IconButton(onClick = onToggleLike, modifier = Modifier.size(30.dp)) {
+                    Icon(
+                        if (state.isLiked) TidoIcons.HeartFilled else TidoIcons.HeartOutline,
+                        "Suka",
+                        tint = if (state.isLiked) Color(0xFFF43F5E) else TidoColors.TextSecondary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
             }
         }
     }
