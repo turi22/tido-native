@@ -1,5 +1,9 @@
 package id.thuhri.tido.ui
 
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.togetherWith
@@ -1657,7 +1661,7 @@ fun FullPlayerOverlay(
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     PlayerPillButton(TidoIcons.Radio, "Radio", Modifier.weight(1f), onStartRadio)
-                    PlayerPillButton(TidoIcons.Download, "Unduh", Modifier.weight(1f)) {
+                    PlayerPillButton(DownloadIcon, "Unduh", Modifier.weight(1f)) {
                         onDownload?.invoke()
                     }
                     if (onOpenPeq != null) {
@@ -1667,6 +1671,27 @@ fun FullPlayerOverlay(
             }
         }
     }
+}
+
+private val DownloadIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "TidoDownload",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(12f, 3f); lineTo(12f, 15f)
+            moveTo(7f, 10f); lineTo(12f, 15f); lineTo(17f, 10f)
+            moveTo(5f, 20f); lineTo(19f, 20f)
+        }
+    }.build()
 }
 
 @Composable
