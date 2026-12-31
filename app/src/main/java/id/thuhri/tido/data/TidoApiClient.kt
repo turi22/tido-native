@@ -529,7 +529,8 @@ class TidoApiClient(context: Context) {
         val out = ArrayList<HomeSection>()
         for (i in 0 until arr.length()) {
             val s = arr.optJSONObject(i) ?: continue
-            val title = s.optString("title").ifBlank { s.optString("name") }.ifBlank { s.optString("heading") }.ifBlank { continue }
+            val title = s.optString("title").ifBlank { s.optString("name") }.ifBlank { s.optString("heading") }.trim()
+            if (title.isEmpty()) continue
             val itemsArr = s.optJSONArray("items") ?: s.optJSONArray("tracks") ?: s.optJSONArray("albums") ?: continue
             val sectionType = s.optString("type").ifBlank { s.optString("kind") }.lowercase()
             val cards = ArrayList<HomeCard>()

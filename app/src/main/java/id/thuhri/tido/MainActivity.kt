@@ -1,0 +1,760 @@
+package id.thuhri.tido
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
+import coil.Coil
+import coil.ImageLoader
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
+import id.thuhri.tido.data.AlbumItem
+import id.thuhri.tido.data.ApiResult
+import id.thuhri.tido.data.ArtistItem
+import id.thuhri.tido.data.DetailPayload
+import id.thuhri.tido.data.HomeCard
+import id.thuhri.tido.data.HomeCardKind
+import id.thuhri.tido.data.HomeData
+import id.thuhri.tido.data.LibraryState
+import id.thuhri.tido.data.LyricsData
+import id.thuhri.tido.data.SearchResult
+import id.thuhri.tido.data.TidoApiClient
+import id.thuhri.tido.data.TrackItem
+import id.thuhri.tido.data.UserProfile
+import id.thuhri.tido.player.PlayerController
+import id.thuhri.tido.ui.AccountSheetContent
+import id.thuhri.tido.ui.AddToPlaylistDialog
+import id.thuhri.tido.ui.AmbientBackdropLayer
+import id.thuhri.tido.ui.BottomNavBar
+import id.thuhri.tido.ui.CreatePlaylistDialog
+import id.thuhri.tido.ui.DetailScreen
+import id.thuhri.tido.ui.FullPlayerOverlay
+import id.thuhri.tido.ui.HomeScreen
+import id.thuhri.tido.ui.LibraryScreen
+import id.thuhri.tido.ui.LoginScreen
+import id.thuhri.tido.ui.LyricsOverlay
+import id.thuhri.tido.ui.MainTab
+import id.thuhri.tido.ui.MiniPlayerBar
+import id.thuhri.tido.ui.QualitySheetContent
+import id.thuhri.tido.ui.QueueSheetContent
+import id.thuhri.tido.ui.SearchScreen
+import id.thuhri.tido.ui.SheetOverlay
+import id.thuhri.tido.ui.TopBar
+import id.thuhri.tido.ui.theme.TidoColors
+import id.thuhri.tido.ui.theme.TidoDeviceTier
+import id.thuhri.tido.ui.theme.TidoTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var api: TidoApiClient
+    private lateinit var credStore: CredentialStore
+    private lateinit var player: PlayerController
+
+    private val libraryState = mutableStateOf(LibraryState())
+    private val userState = mutableStateOf<UserProfile?>(null)
+    private val loggedInState = mutableStateOf<Boolean?>(null)
+
+    private val notifLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = false
+            isAppearanceLightNavigationBars = false
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        api = TidoApiClient(this)
+        credStore = CredentialStore(this)
+
+        val imageLoader = ImageLoader.Builder(this)
+            .okHttpClient(api.httpClient)
+            .crossfade(false)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.15)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("coil_img_cache"))
+                    .maxSizeBytes(48L * 1024L * 1024L)
+                    .build()
+            }
+            .build()
+        Coil.setImageLoader(imageLoader)
+
+        player = PlayerController(
+            context = this,
+            api = api,
+            scope = lifecycleScope,
+            onLikeToggleFromService = { tid, _ ->
+                val cur = player.state.value.currentTrack
+                if (cur != null && cur.id == tid) toggleTrackLiked(cur)
+            },
+            onQuotaUpdated = { unlimited, remaining, dailyLimit ->
+                userState.value = userState.value?.copy(
+                    unlimited = unlimited,
+                    remaining = remaining,
+                    dailyLimit = dailyLimit
+                )
+            },
+            onUnauthorized = {
+                loggedInState.value = false
+            },
+            isTrackLiked = { tid -> libraryState.value.isLiked(tid) }
+        )
+        player.connect()
+
+        lifecycleScope.launch {
+            bootstrapSession()
+        }
+
+        val prefs = getSharedPreferences("tido_native_prefs", Context.MODE_PRIVATE)
+        val defaultSolid = if (prefs.contains("solid_lite")) {
+            prefs.getBoolean("solid_lite", false)
+        } else {
+            TidoDeviceTier.isLowSpec(this)
+        }
+
+        setContent {
+            TidoTheme {
+                TidoAppRoot(
+                    api = api,
+                    credStore = credStore,
+                    player = player,
+                    loggedIn = loggedInState.value,
+                    user = userState.value,
+                    library = libraryState.value,
+                    initialSolidLite = defaultSolid,
+                    onSolidLiteChanged = { v ->
+                        prefs.edit().putBoolean("solid_lite", v).apply()
+                    },
+                    onSessionReady = { u, lib ->
+                        userState.value = u
+                        libraryState.value = lib
+                        loggedInState.value = true
+                    },
+                    onLibraryUpdated = { lib ->
+                        libraryState.value = lib
+                        val cur = player.state.value.currentTrack
+                        if (cur != null) player.syncLikedState(cur.id, lib.isLiked(cur.id))
+                    },
+                    onToggleLike = { tr -> toggleTrackLiked(tr) },
+                    onLogout = {
+                        lifecycleScope.launch {
+                            player.stopAndClear()
+                            api.logout()
+                            userState.value = null
+                            libraryState.value = LibraryState()
+                            loggedInState.value = false
+                        }
+                    },
+                    onOpenDiscordLogin = {
+                        runCatching {
+                            startActivity(Intent(this, DiscordLoginActivity::class.java))
+                        }.onFailure {
+                            Toast.makeText(this, "Layar login Discord tidak tersedia", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onToast = { msg ->
+                        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                    }
+                )
+            }
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::player.isInitialized) player.setLifecycleForeground(true)
+    }
+
+    override fun onStop() {
+        if (::player.isInitialized) player.setLifecycleForeground(false)
+        super.onStop()
+    }
+
+    override fun onDestroy() {
+        if (::player.isInitialized) player.release()
+        super.onDestroy()
+    }
+
+    private suspend fun bootstrapSession() {
+        if (api.hasSessionCookie()) {
+            when (val r = api.fetchMeAndLibrary()) {
+                is ApiResult.Success -> {
+                    userState.value = r.data.first
+                    libraryState.value = r.data.second
+                    loggedInState.value = true
+                    return
+                }
+                else -> Unit
+            }
+        }
+        val saved = credStore.load()
+        if (saved != null) {
+            when (val r = api.login(saved.username, saved.password)) {
+                is ApiResult.Success -> {
+                    userState.value = r.data.first
+                    libraryState.value = r.data.second
+                    loggedInState.value = true
+                    return
+                }
+                else -> Unit
+            }
+        }
+        loggedInState.value = false
+    }
+
+    private fun toggleTrackLiked(track: TrackItem) {
+        lifecycleScope.launch {
+            when (val r = api.toggleLiked(track)) {
+                is ApiResult.Success -> {
+                    val (liked, lib) = r.data
+                    libraryState.value = lib
+                    player.syncLikedState(track.id, liked)
+                    Toast.makeText(
+                        this@MainActivity,
+                        if (liked) "Ditambahkan ke Disukai" else "Dihapus dari Disukai",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                is ApiResult.Unauthorized -> loggedInState.value = false
+                is ApiResult.Error -> Toast.makeText(this@MainActivity, r.message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+}
+
+@Composable
+private fun TidoAppRoot(
+    api: TidoApiClient,
+    credStore: CredentialStore,
+    player: PlayerController,
+    loggedIn: Boolean?,
+    user: UserProfile?,
+    library: LibraryState,
+    initialSolidLite: Boolean,
+    onSolidLiteChanged: (Boolean) -> Unit,
+    onSessionReady: (UserProfile, LibraryState) -> Unit,
+    onLibraryUpdated: (LibraryState) -> Unit,
+    onToggleLike: (TrackItem) -> Unit,
+    onLogout: () -> Unit,
+    onOpenDiscordLogin: () -> Unit,
+    onToast: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val pState by player.state.collectAsState()
+    var solidLite by remember { mutableStateOf(initialSolidLite) }
+
+    if (loggedIn == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            AmbientBackdropLayer(ambient = null, solidLite = true)
+            CircularProgressIndicator(color = TidoColors.AccentDefault)
+        }
+        return
+    }
+
+    if (loggedIn == false) {
+        var loginLoading by remember { mutableStateOf(false) }
+        var loginError by remember { mutableStateOf<String?>(null) }
+        val saved = remember { credStore.load() }
+        LoginScreen(
+            initialUsername = saved?.username.orEmpty(),
+            initialPassword = saved?.password.orEmpty(),
+            loading = loginLoading,
+            error = loginError,
+            onLogin = { u, p, rememberMe ->
+                loginLoading = true
+                loginError = null
+                scope.launch {
+                    when (val r = api.login(u, p)) {
+                        is ApiResult.Success -> {
+                            if (rememberMe) credStore.save(u.trim(), p) else credStore.clear()
+                            onSessionReady(r.data.first, r.data.second)
+                        }
+                        is ApiResult.Unauthorized -> loginError = r.message
+                        is ApiResult.Error -> loginError = r.message
+                    }
+                    loginLoading = false
+                }
+            }
+        )
+        return
+    }
+
+    var currentTab by remember { mutableStateOf(MainTab.HOME) }
+    var homeData by remember { mutableStateOf<HomeData?>(null) }
+    var homeLoading by remember { mutableStateOf(false) }
+    var homeError by remember { mutableStateOf<String?>(null) }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var searchResult by remember { mutableStateOf(SearchResult()) }
+    var searchLoading by remember { mutableStateOf(false) }
+
+    var detailPayload by remember { mutableStateOf<DetailPayload?>(null) }
+    var detailLoading by remember { mutableStateOf(false) }
+    var detailError by remember { mutableStateOf<String?>(null) }
+    var showDetail by remember { mutableStateOf(false) }
+
+    var showFullPlayer by remember { mutableStateOf(false) }
+    var showLyrics by remember { mutableStateOf(false) }
+    var lyricsData by remember { mutableStateOf<LyricsData?>(null) }
+    var lyricsLoading by remember { mutableStateOf(false) }
+    var lyricsForTrackId by remember { mutableStateOf("") }
+
+    var showQueueSheet by remember { mutableStateOf(false) }
+    var showQualitySheet by remember { mutableStateOf(false) }
+    var showAccountSheet by remember { mutableStateOf(false) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
+    var playlistTargetTrack by remember { mutableStateOf<TrackItem?>(null) }
+
+    fun loadHome(forceRefresh: Boolean = false) {
+        homeLoading = true
+        homeError = null
+        scope.launch {
+            val savedPool = library.playlists.firstOrNull { it.isLiked }?.tracks.orEmpty()
+            when (val r = api.fetchRecommendations(savedPool, forceRefresh)) {
+                is ApiResult.Success -> homeData = r.data
+                is ApiResult.Error -> homeError = r.message
+                is ApiResult.Unauthorized -> onLogout()
+            }
+            homeLoading = false
+        }
+    }
+
+    fun openAlbum(alb: AlbumItem) {
+        showDetail = true
+        detailLoading = true
+        detailError = null
+        detailPayload = null
+        scope.launch {
+            when (val r = api.fetchAlbumDetail(alb.id)) {
+                is ApiResult.Success -> detailPayload = r.data
+                is ApiResult.Error -> detailError = r.message
+                is ApiResult.Unauthorized -> onLogout()
+            }
+            detailLoading = false
+        }
+    }
+
+    fun openArtist(ar: ArtistItem) {
+        showDetail = true
+        detailLoading = true
+        detailError = null
+        detailPayload = null
+        scope.launch {
+            when (val r = api.fetchArtistDetail(ar.id)) {
+                is ApiResult.Success -> detailPayload = r.data
+                is ApiResult.Error -> detailError = r.message
+                is ApiResult.Unauthorized -> onLogout()
+            }
+            detailLoading = false
+        }
+    }
+
+    fun openCollection(kind: String, id: String, title: String, cover: String) {
+        showDetail = true
+        detailLoading = true
+        detailError = null
+        detailPayload = null
+        scope.launch {
+            when (val r = api.fetchCollectionDetail(kind, id, title, cover)) {
+                is ApiResult.Success -> detailPayload = r.data
+                is ApiResult.Error -> detailError = r.message
+                is ApiResult.Unauthorized -> onLogout()
+            }
+            detailLoading = false
+        }
+    }
+
+    fun openCard(card: HomeCard, shelfTracks: List<TrackItem>) {
+        when (card.kind) {
+            HomeCardKind.TRACK -> {
+                val tr = card.track ?: return
+                val list = shelfTracks.ifEmpty { listOf(tr) }
+                val idx = list.indexOfFirst { it.id == tr.id }.coerceAtLeast(0)
+                player.playQueue(list, idx)
+            }
+            HomeCardKind.ALBUM -> card.album?.let { openAlbum(it) }
+            HomeCardKind.ARTIST -> card.artist?.let { openArtist(it) }
+            HomeCardKind.MIX -> openCollection("mix", card.id, card.title, card.cover)
+            HomeCardKind.PLAYLIST -> openCollection("playlist", card.id, card.title, card.cover)
+        }
+    }
+
+    fun loadLyrics(force: Boolean = false) {
+        val tr = pState.currentTrack ?: return
+        if (!force && lyricsForTrackId == tr.id && lyricsData != null) return
+        lyricsLoading = true
+        lyricsForTrackId = tr.id
+        scope.launch {
+            when (val r = api.fetchLyrics(tr, force)) {
+                is ApiResult.Success -> lyricsData = r.data
+                is ApiResult.Error -> {
+                    lyricsData = LyricsData(ok = false, trackId = tr.id, mode = "none")
+                    onToast(r.message)
+                }
+                is ApiResult.Unauthorized -> onLogout()
+            }
+            lyricsLoading = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        loadHome(forceRefresh = false)
+    }
+
+    LaunchedEffect(searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) {
+            searchResult = SearchResult()
+            searchLoading = false
+            return@LaunchedEffect
+        }
+        delay(380)
+        searchLoading = true
+        when (val r = api.search(q)) {
+            is ApiResult.Success -> searchResult = r.data
+            is ApiResult.Error -> onToast(r.message)
+            is ApiResult.Unauthorized -> onLogout()
+        }
+        searchLoading = false
+    }
+
+    LaunchedEffect(showLyrics, pState.currentTrack?.id) {
+        player.setHighFreqPolling(showLyrics)
+        if (showLyrics && pState.currentTrack != null) loadLyrics(force = false)
+    }
+
+    BackHandler(
+        enabled = playlistTargetTrack != null || showCreatePlaylist || showQueueSheet ||
+            showQualitySheet || showAccountSheet || showLyrics || showFullPlayer || showDetail ||
+            currentTab != MainTab.HOME
+    ) {
+        when {
+            playlistTargetTrack != null -> playlistTargetTrack = null
+            showCreatePlaylist -> showCreatePlaylist = false
+            showQueueSheet -> showQueueSheet = false
+            showQualitySheet -> showQualitySheet = false
+            showAccountSheet -> showAccountSheet = false
+            showLyrics -> showLyrics = false
+            showFullPlayer -> showFullPlayer = false
+            showDetail -> showDetail = false
+            currentTab != MainTab.HOME -> currentTab = MainTab.HOME
+        }
+    }
+
+    val bottomSpace = if (pState.currentTrack != null) 156.dp else 86.dp
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        AmbientBackdropLayer(ambient = pState.ambient, solidLite = solidLite)
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (!showDetail) {
+                TopBar(
+                    title = if (currentTab == MainTab.HOME) "Tido Music" else currentTab.label,
+                    qualityBadge = pState.activeQualityBadge.ifBlank { pState.selectedQuality.shortLabel },
+                    userInitial = (user?.displayName?.ifBlank { user.username } ?: "T").ifBlank { "T" }.first().uppercase(),
+                    onRefresh = if (currentTab == MainTab.HOME) { { loadHome(forceRefresh = true) } } else null,
+                    onQualityClick = { showQualitySheet = true },
+                    onAccountClick = { showAccountSheet = true }
+                )
+            }
+
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    showDetail -> DetailScreen(
+                        detail = detailPayload,
+                        loading = detailLoading,
+                        error = detailError,
+                        currentTrackId = pState.currentTrack?.id,
+                        library = library,
+                        solidLite = solidLite,
+                        bottomPadding = bottomSpace,
+                        onBack = { showDetail = false },
+                        onPlayTracks = { list, idx -> player.playQueue(list, idx) },
+                        onToggleSave = { d ->
+                            scope.launch {
+                                when (d.kind) {
+                                    "album" -> {
+                                        val r = api.toggleAlbumSaved(AlbumItem(d.id, d.title, d.subtitle, d.artistId, d.year, d.cover))
+                                        if (r is ApiResult.Success) {
+                                            onLibraryUpdated(r.data.second)
+                                            onToast(if (r.data.first) "Album disimpan" else "Album dihapus")
+                                        }
+                                    }
+                                    "artist" -> {
+                                        val r = api.toggleArtistSaved(ArtistItem(d.id, d.title, d.cover))
+                                        if (r is ApiResult.Success) {
+                                            onLibraryUpdated(r.data.second)
+                                            onToast(if (r.data.first) "Artis diikuti" else "Berhenti mengikuti")
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        onOpenAlbum = { openAlbum(it) },
+                        onToggleLike = onToggleLike,
+                        onMoreTrack = { playlistTargetTrack = it }
+                    )
+                    currentTab == MainTab.HOME -> HomeScreen(
+                        homeData = homeData,
+                        loading = homeLoading,
+                        error = homeError,
+                        solidLite = solidLite,
+                        bottomPadding = bottomSpace,
+                        onRetry = { loadHome(forceRefresh = false) },
+                        onPlayTracks = { list, idx -> player.playQueue(list, idx) },
+                        onOpenCard = { card, tracks -> openCard(card, tracks) }
+                    )
+                    currentTab == MainTab.SEARCH -> SearchScreen(
+                        query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        result = searchResult,
+                        loading = searchLoading,
+                        currentTrackId = pState.currentTrack?.id,
+                        library = library,
+                        solidLite = solidLite,
+                        bottomPadding = bottomSpace,
+                        onPlayTracks = { list, idx -> player.playQueue(list, idx) },
+                        onOpenAlbum = { openAlbum(it) },
+                        onOpenArtist = { openArtist(it) },
+                        onToggleLike = onToggleLike,
+                        onAddToPlaylist = { playlistTargetTrack = it }
+                    )
+                    currentTab == MainTab.LIBRARY -> LibraryScreen(
+                        library = library,
+                        solidLite = solidLite,
+                        bottomPadding = bottomSpace,
+                        onCreatePlaylist = { showCreatePlaylist = true },
+                        onOpenPlaylist = { pl ->
+                            showDetail = true
+                            detailLoading = false
+                            detailError = null
+                            detailPayload = DetailPayload(
+                                kind = "playlist",
+                                id = pl.id,
+                                title = pl.name,
+                                subtitle = "${pl.tracks.size} lagu",
+                                cover = pl.tracks.firstOrNull()?.cover.orEmpty(),
+                                tracks = pl.tracks
+                            )
+                        },
+                        onDeletePlaylist = { pl ->
+                            scope.launch {
+                                when (val r = api.deletePlaylist(pl.id)) {
+                                    is ApiResult.Success -> {
+                                        onLibraryUpdated(r.data)
+                                        onToast("Playlist dihapus")
+                                    }
+                                    is ApiResult.Error -> onToast(r.message)
+                                    is ApiResult.Unauthorized -> onLogout()
+                                }
+                            }
+                        },
+                        onOpenAlbum = { openAlbum(it) },
+                        onOpenArtist = { openArtist(it) }
+                    )
+                }
+
+                Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                    MiniPlayerBar(
+                        state = pState,
+                        positionProvider = { player.positionMsState.longValue },
+                        durationProvider = { player.durationMsState.longValue },
+                        onOpenFull = { showFullPlayer = true },
+                        onToggleLike = { pState.currentTrack?.let(onToggleLike) },
+                        onTogglePlay = { player.togglePlayPause() },
+                        onNext = { player.playNext() }
+                    )
+                    BottomNavBar(
+                        selected = currentTab,
+                        onSelect = { tab ->
+                            showDetail = false
+                            currentTab = tab
+                        }
+                    )
+                }
+            }
+        }
+
+        FullPlayerOverlay(
+            visible = showFullPlayer,
+            state = pState,
+            solidLite = solidLite,
+            positionProvider = { player.positionMsState.longValue },
+            durationProvider = { player.durationMsState.longValue },
+            onCollapse = { showFullPlayer = false },
+            onToggleLike = { pState.currentTrack?.let(onToggleLike) },
+            onTogglePlay = { player.togglePlayPause() },
+            onNext = { player.playNext() },
+            onPrev = { player.playPrevious() },
+            onSeek = { player.seekToMs(it) },
+            onToggleShuffle = { player.toggleShuffle() },
+            onCycleRepeat = { player.cycleRepeat() },
+            onOpenLyrics = { showLyrics = true },
+            onOpenQueue = { showQueueSheet = true },
+            onOpenQuality = { showQualitySheet = true },
+            onStartRadio = {
+                val tid = pState.currentTrack?.id
+                if (tid != null) {
+                    scope.launch {
+                        when (val r = api.fetchRadio(tid)) {
+                            is ApiResult.Success -> {
+                                if (r.data.isNotEmpty()) {
+                                    player.appendQueue(r.data)
+                                    onToast("Ditambahkan ${r.data.size} lagu radio ke antrean")
+                                }
+                            }
+                            is ApiResult.Error -> onToast(r.message)
+                            is ApiResult.Unauthorized -> onLogout()
+                        }
+                    }
+                }
+            },
+            onAddToPlaylist = { playlistTargetTrack = pState.currentTrack }
+        )
+
+        LyricsOverlay(
+            visible = showLyrics,
+            track = pState.currentTrack,
+            ambient = pState.ambient,
+            solidLite = solidLite,
+            lyrics = lyricsData,
+            loading = lyricsLoading,
+            positionProvider = { player.positionMsState.longValue },
+            onReload = { loadLyrics(force = true) },
+            onSeek = { player.seekToMs(it) },
+            onClose = { showLyrics = false }
+        )
+
+        SheetOverlay(visible = showQueueSheet, onDismiss = { showQueueSheet = false }) {
+            QueueSheetContent(
+                queue = pState.queue,
+                currentIndex = pState.currentIndex,
+                onSelect = { idx ->
+                    player.playAtQueueIndex(idx)
+                    showQueueSheet = false
+                },
+                onClose = { showQueueSheet = false }
+            )
+        }
+
+        SheetOverlay(visible = showQualitySheet, onDismiss = { showQualitySheet = false }) {
+            QualitySheetContent(
+                selected = pState.selectedQuality,
+                onSelect = { q ->
+                    player.setQuality(q)
+                    showQualitySheet = false
+                },
+                onClose = { showQualitySheet = false }
+            )
+        }
+
+        SheetOverlay(visible = showAccountSheet, onDismiss = { showAccountSheet = false }) {
+            AccountSheetContent(
+                user = user,
+                solidLite = solidLite,
+                onToggleSolidLite = { v ->
+                    solidLite = v
+                    onSolidLiteChanged(v)
+                },
+                onOpenDiscordLogin = {
+                    showAccountSheet = false
+                    onOpenDiscordLogin()
+                },
+                onLogout = {
+                    showAccountSheet = false
+                    onLogout()
+                },
+                onClose = { showAccountSheet = false }
+            )
+        }
+
+        if (showCreatePlaylist) {
+            CreatePlaylistDialog(
+                onCreate = { name ->
+                    showCreatePlaylist = false
+                    scope.launch {
+                        when (val r = api.createPlaylist(name)) {
+                            is ApiResult.Success -> {
+                                onLibraryUpdated(r.data)
+                                onToast("Playlist dibuat")
+                            }
+                            is ApiResult.Error -> onToast(r.message)
+                            is ApiResult.Unauthorized -> onLogout()
+                        }
+                    }
+                },
+                onDismiss = { showCreatePlaylist = false }
+            )
+        }
+
+        playlistTargetTrack?.let { target ->
+            AddToPlaylistDialog(
+                track = target,
+                playlists = library.playlists,
+                onPick = { pl ->
+                    playlistTargetTrack = null
+                    scope.launch {
+                        when (val r = api.addTrackToPlaylist(pl.id, target)) {
+                            is ApiResult.Success -> {
+                                onLibraryUpdated(r.data)
+                                onToast("Ditambahkan ke ${pl.name}")
+                            }
+                            is ApiResult.Error -> onToast(r.message)
+                            is ApiResult.Unauthorized -> onLogout()
+                        }
+                    }
+                },
+                onCreateNew = {
+                    playlistTargetTrack = null
+                    showCreatePlaylist = true
+                },
+                onDismiss = { playlistTargetTrack = null }
+            )
+        }
+    }
+}
