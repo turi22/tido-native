@@ -1,0 +1,1364 @@
+package id.thuhri.tido.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import coil.compose.AsyncImage
+import id.thuhri.tido.R
+import id.thuhri.tido.data.AlbumItem
+import id.thuhri.tido.data.ArtistItem
+import id.thuhri.tido.data.AudioQualityOption
+import id.thuhri.tido.data.DetailPayload
+import id.thuhri.tido.data.HomeCard
+import id.thuhri.tido.data.HomeCardKind
+import id.thuhri.tido.data.HomeData
+import id.thuhri.tido.data.LibraryState
+import id.thuhri.tido.data.LyricsData
+import id.thuhri.tido.data.PlaylistItem
+import id.thuhri.tido.data.SearchResult
+import id.thuhri.tido.data.TrackItem
+import id.thuhri.tido.data.UserProfile
+import id.thuhri.tido.player.PlayerUiState
+import id.thuhri.tido.player.RepeatMode
+import id.thuhri.tido.ui.components.TidoIcons
+import id.thuhri.tido.ui.theme.TidoColors
+import id.thuhri.tido.ui.theme.fauxGlassCard
+import id.thuhri.tido.util.AmbientBackdrop
+import kotlin.math.abs
+
+enum class MainTab(val label: String) {
+    HOME("Beranda"),
+    SEARCH("Cari"),
+    LIBRARY("Koleksi")
+}
+
+fun formatDurationMs(ms: Long): String {
+    val totalSec = (ms / 1000L).coerceAtLeast(0L)
+    return "%d:%02d".format(totalSec / 60L, totalSec % 60L)
+}
+
+@Composable
+fun AmbientBackdropLayer(ambient: AmbientBackdrop?, solidLite: Boolean) {
+    Box(modifier = Modifier.fillMaxSize().background(TidoColors.BgBase)) {
+        if (ambient != null) {
+            if (solidLite) {
+                Spacer(
+                    modifier = Modifier.fillMaxSize().drawBehind {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                colors = listOf(
+                                    Color(ambient.accentR, ambient.accentG, ambient.accentB, 92),
+                                    Color(10, 14, 24, 24),
+                                    TidoColors.BgDeep
+                                ),
+                                center = Offset(size.width * 0.5f, size.height * 0.22f),
+                                radius = size.maxDimension * 0.72f
+                            )
+                        )
+                    }
+                )
+            } else {
+                Image(
+                    bitmap = ambient.bitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.Low,
+                    modifier = Modifier.fillMaxSize().alpha(0.72f)
+                )
+            }
+        }
+        Box(
+            modifier = Modifier.fillMaxSize().background(
+                Brush.verticalGradient(listOf(Color(0x55080B14), Color(0xB80A0E18), Color(0xF0080B14)))
+            )
+        )
+    }
+}
+
+@Composable
+fun CoverImage(url: String, modifier: Modifier = Modifier, contentDescription: String? = null, circle: Boolean = false) {
+    val shape = if (circle) CircleShape else RoundedCornerShape(10.dp)
+    if (url.isBlank()) {
+        Image(painterResource(R.mipmap.ic_tido), contentDescription, contentScale = ContentScale.Crop, modifier = modifier.clip(shape))
+    } else {
+        AsyncImage(
+            model = url,
+            contentDescription = contentDescription,
+            placeholder = painterResource(R.mipmap.ic_tido),
+            error = painterResource(R.mipmap.ic_tido),
+            contentScale = ContentScale.Crop,
+            modifier = modifier.clip(shape)
+        )
+    }
+}
+
+@Composable
+fun LoginScreen(
+    initialUsername: String,
+    initialPassword: String,
+    loading: Boolean,
+    error: String?,
+    onLogin: (username: String, password: String, remember: Boolean) -> Unit
+) {
+    var username by remember(initialUsername) { mutableStateOf(initialUsername) }
+    var password by remember(initialPassword) { mutableStateOf(initialPassword) }
+    var rememberMe by remember { mutableStateOf(true) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF0E1424), TidoColors.BgBase, TidoColors.BgDeep)))
+            .statusBarsPadding().navigationBarsPadding().padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            modifier = Modifier.fillMaxWidth().fauxGlassCard(RoundedCornerShape(22.dp), solidLite = false).padding(24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Image(painterResource(R.mipmap.ic_tido), "Tido Native", modifier = Modifier.size(64.dp).clip(RoundedCornerShape(16.dp)))
+            Spacer(Modifier.height(14.dp))
+            Text("Tido Native", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = TidoColors.TextPrimary)
+            Spacer(Modifier.height(4.dp))
+            Text("Masuk ke akun tidal.thuhri.my.id", fontSize = 13.sp, color = TidoColors.TextMuted)
+            Spacer(Modifier.height(22.dp))
+            OutlinedTextField(
+                value = username,
+                onValueChange = { username = it },
+                label = { Text("Username") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = TidoColors.TextPrimary,
+                    unfocusedTextColor = TidoColors.TextPrimary,
+                    focusedBorderColor = TidoColors.AccentDefault,
+                    unfocusedBorderColor = TidoColors.BorderGlass,
+                    focusedLabelColor = TidoColors.AccentDefault,
+                    unfocusedLabelColor = TidoColors.TextMuted
+                )
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = password,
+                onValueChange = { password = it },
+                label = { Text("Password") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = {
+                    if (!loading && username.isNotBlank() && password.isNotBlank()) onLogin(username, password, rememberMe)
+                }),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = TidoColors.TextPrimary,
+                    unfocusedTextColor = TidoColors.TextPrimary,
+                    focusedBorderColor = TidoColors.AccentDefault,
+                    unfocusedBorderColor = TidoColors.BorderGlass,
+                    focusedLabelColor = TidoColors.AccentDefault,
+                    unfocusedLabelColor = TidoColors.TextMuted
+                )
+            )
+            Row(modifier = Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(
+                    checked = rememberMe,
+                    onCheckedChange = { rememberMe = it },
+                    colors = CheckboxDefaults.colors(checkedColor = TidoColors.AccentDefault, uncheckedColor = TidoColors.TextMuted)
+                )
+                Text("Simpan kredensial terenkripsi", fontSize = 12.5.sp, color = TidoColors.TextSecondary)
+            }
+            if (!error.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    error,
+                    color = Color(0xFFFCA5A5),
+                    fontSize = 12.5.sp,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth().background(Color(0x33EF4444), RoundedCornerShape(10.dp)).padding(10.dp)
+                )
+            }
+            Spacer(Modifier.height(18.dp))
+            Button(
+                onClick = { onLogin(username, password, rememberMe) },
+                enabled = !loading && username.isNotBlank() && password.isNotBlank(),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = TidoColors.AccentDefault),
+                modifier = Modifier.fillMaxWidth().height(48.dp)
+            ) {
+                if (loading) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
+                else Text("Masuk", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+fun TopBar(
+    title: String,
+    qualityBadge: String,
+    userInitial: String,
+    onRefresh: (() -> Unit)?,
+    onQualityClick: () -> Unit,
+    onAccountClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Image(painterResource(R.mipmap.ic_tido), null, modifier = Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)))
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = title,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.ExtraBold,
+            color = TidoColors.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        if (onRefresh != null) {
+            IconButton(onClick = onRefresh, modifier = Modifier.size(36.dp)) {
+                Icon(TidoIcons.Refresh, "Segarkan", tint = TidoColors.TextSecondary, modifier = Modifier.size(19.dp))
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(Color(0x22FFFFFF))
+                .border(1.dp, TidoColors.BorderGlass, RoundedCornerShape(999.dp))
+                .clickable(onClick = onQualityClick)
+                .padding(horizontal = 10.dp, vertical = 5.dp)
+        ) {
+            Text(qualityBadge, fontSize = 10.5.sp, fontWeight = FontWeight.ExtraBold, color = TidoColors.TextPrimary)
+        }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            modifier = Modifier.size(32.dp).clip(CircleShape).background(TidoColors.AccentDefault).clickable(onClick = onAccountClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(userInitial, fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+        }
+    }
+}
+
+@Composable
+fun HomeScreen(
+    homeData: HomeData?,
+    loading: Boolean,
+    error: String?,
+    solidLite: Boolean,
+    bottomPadding: Dp,
+    onRetry: () -> Unit,
+    onPlayTracks: (List<TrackItem>, Int) -> Unit,
+    onOpenCard: (HomeCard, List<TrackItem>) -> Unit
+) {
+    if (loading && homeData == null) {
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(color = TidoColors.AccentDefault)
+        }
+        return
+    }
+    if (error != null && homeData == null) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(error, color = TidoColors.TextSecondary, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = onRetry, colors = ButtonDefaults.buttonColors(containerColor = TidoColors.AccentDefault)) {
+                Text("Coba Lagi", color = Color.White)
+            }
+        }
+        return
+    }
+
+    val data = homeData ?: HomeData()
+    LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 4.dp, bottom = bottomPadding)) {
+        if (data.personalTracks.isNotEmpty()) {
+            item(key = "sec_personal") {
+                SectionHeader(if (data.personalSeed.isNotBlank()) "Berdasarkan ${data.personalSeed}" else "Untuk Kamu")
+                LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    itemsIndexed(data.personalTracks, key = { i, t -> "p_${t.id}_$i" }) { idx, tr ->
+                        ShelfCard(tr.title, tr.artist, tr.cover, false, solidLite) { onPlayTracks(data.personalTracks, idx) }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+            }
+        }
+        itemsIndexed(data.sections, key = { i, sec -> "sec_${i}_${sec.title}" }) { _, sec ->
+            SectionHeader(sec.title)
+            val sectionTracks = remember(sec) { sec.items.mapNotNull { it.track } }
+            LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                itemsIndexed(sec.items, key = { j, c -> "${sec.title}_${c.kind}_${c.id}_$j" }) { _, card ->
+                    ShelfCard(card.title, card.subtitle, card.cover, card.kind == HomeCardKind.ARTIST, solidLite) {
+                        onOpenCard(card, sectionTracks)
+                    }
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+        }
+        if (data.featuredTracks.isNotEmpty()) {
+            item(key = "hdr_featured") { SectionHeader("Pilihan Lagu") }
+            itemsIndexed(data.featuredTracks, key = { i, t -> "ft_${t.id}_$i" }) { idx, tr ->
+                TrackRow(tr, idx + 1, false, false, false, { onPlayTracks(data.featuredTracks, idx) }, {}, {})
+            }
+        }
+    }
+}
+
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        fontSize = 17.sp,
+        fontWeight = FontWeight.ExtraBold,
+        color = TidoColors.TextPrimary,
+        letterSpacing = (-0.2).sp,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
+private fun ShelfCard(title: String, subtitle: String, cover: String, circle: Boolean, solidLite: Boolean, onClick: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .width(134.dp)
+            .fauxGlassCard(RoundedCornerShape(15.dp), solidLite = solidLite)
+            .clickable(onClick = onClick)
+            .padding(9.dp)
+    ) {
+        CoverImage(url = cover, circle = circle, modifier = Modifier.fillMaxWidth().aspectRatio(1f))
+        Spacer(Modifier.height(8.dp))
+        Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = TidoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Spacer(Modifier.height(2.dp))
+        Text(subtitle.ifBlank { " " }, fontSize = 11.sp, color = TidoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
+}
+
+@Composable
+fun SearchScreen(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    result: SearchResult,
+    loading: Boolean,
+    currentTrackId: String?,
+    library: LibraryState,
+    solidLite: Boolean,
+    bottomPadding: Dp,
+    onPlayTracks: (List<TrackItem>, Int) -> Unit,
+    onOpenAlbum: (AlbumItem) -> Unit,
+    onOpenArtist: (ArtistItem) -> Unit,
+    onToggleLike: (TrackItem) -> Unit,
+    onAddToPlaylist: (TrackItem) -> Unit
+) {
+    var filter by remember { mutableIntStateOf(0) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            placeholder = { Text("Cari lagu, album, artis...", color = TidoColors.TextDim) },
+            singleLine = true,
+            leadingIcon = { Icon(TidoIcons.Search, null, tint = TidoColors.TextMuted, modifier = Modifier.size(18.dp)) },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(TidoIcons.Close, "Hapus", tint = TidoColors.TextMuted, modifier = Modifier.size(18.dp))
+                    }
+                }
+            },
+            shape = RoundedCornerShape(999.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedTextColor = TidoColors.TextPrimary,
+                unfocusedTextColor = TidoColors.TextPrimary,
+                focusedContainerColor = Color(0x1EFFFFFF),
+                unfocusedContainerColor = Color(0x14FFFFFF),
+                focusedBorderColor = TidoColors.BorderGlass,
+                unfocusedBorderColor = TidoColors.BorderSoft
+            )
+        )
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf("Semua", "Lagu", "Album", "Artis").forEachIndexed { idx, label ->
+                FilterPill(label, filter == idx) { filter = idx }
+            }
+        }
+        if (loading) {
+            Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = TidoColors.AccentDefault, modifier = Modifier.size(28.dp))
+            }
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding)) {
+            if (query.isBlank()) {
+                item {
+                    Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                        Text("Ketik judul lagu, artis, atau album", color = TidoColors.TextDim, fontSize = 13.5.sp)
+                    }
+                }
+            } else {
+                if ((filter == 0 || filter == 3) && result.artists.isNotEmpty()) {
+                    item(key = "s_artists") {
+                        SectionHeader("Artis")
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(result.artists, key = { "sa_${it.id}" }) { ar ->
+                                ShelfCard(ar.name, "Artis", ar.picture, true, solidLite) { onOpenArtist(ar) }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+                if ((filter == 0 || filter == 2) && result.albums.isNotEmpty()) {
+                    item(key = "s_albums") {
+                        SectionHeader("Album")
+                        LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            items(result.albums, key = { "sal_${it.id}" }) { alb ->
+                                ShelfCard(alb.title, alb.artist, alb.cover, false, solidLite) { onOpenAlbum(alb) }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+                if ((filter == 0 || filter == 1) && result.tracks.isNotEmpty()) {
+                    item(key = "s_tracks_hdr") { SectionHeader("Lagu") }
+                    itemsIndexed(result.tracks, key = { i, t -> "st_${t.id}_$i" }) { idx, tr ->
+                        TrackRow(tr, null, tr.id == currentTrackId, library.isLiked(tr.id), true,
+                            { onPlayTracks(result.tracks, idx) }, { onToggleLike(tr) }, { onAddToPlaylist(tr) })
+                    }
+                }
+                if (!loading && result.tracks.isEmpty() && result.albums.isEmpty() && result.artists.isEmpty()) {
+                    item {
+                        Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) {
+                            Text("Tidak ada hasil untuk \"$query\"", color = TidoColors.TextMuted, fontSize = 13.5.sp)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LibraryScreen(
+    library: LibraryState,
+    solidLite: Boolean,
+    bottomPadding: Dp,
+    onCreatePlaylist: () -> Unit,
+    onOpenPlaylist: (PlaylistItem) -> Unit,
+    onDeletePlaylist: (PlaylistItem) -> Unit,
+    onOpenAlbum: (AlbumItem) -> Unit,
+    onOpenArtist: (ArtistItem) -> Unit
+) {
+    var tab by remember { mutableIntStateOf(0) }
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            listOf("Playlist", "Album", "Artis").forEachIndexed { idx, lbl ->
+                FilterPill(lbl, tab == idx) { tab = idx }
+            }
+            Spacer(Modifier.weight(1f))
+            if (tab == 0) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(TidoColors.AccentDefault)
+                        .clickable(onClick = onCreatePlaylist)
+                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(TidoIcons.Plus, null, tint = Color.White, modifier = Modifier.size(14.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Baru", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    }
+                }
+            }
+        }
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = bottomPadding),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            when (tab) {
+                0 -> {
+                    if (library.playlists.isEmpty()) item { Text("Belum ada playlist tersimpan.", color = TidoColors.TextMuted, modifier = Modifier.padding(20.dp)) }
+                    items(library.playlists, key = { "pl_${it.id}" }) { pl ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().fauxGlassCard(RoundedCornerShape(14.dp), solidLite = solidLite)
+                                .clickable { onOpenPlaylist(pl) }.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (pl.isLiked) {
+                                Box(
+                                    modifier = Modifier.size(50.dp).clip(RoundedCornerShape(10.dp))
+                                        .background(Brush.linearGradient(listOf(Color(0xFF2563EB), Color(0xFF7C3AED)))),
+                                    contentAlignment = Alignment.Center
+                                ) { Icon(TidoIcons.HeartFilled, null, tint = Color.White, modifier = Modifier.size(24.dp)) }
+                            } else {
+                                CoverImage(url = pl.tracks.firstOrNull()?.cover.orEmpty(), modifier = Modifier.size(50.dp))
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(pl.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TidoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${pl.tracks.size} lagu", fontSize = 12.sp, color = TidoColors.TextMuted)
+                            }
+                            if (!pl.isLiked) {
+                                IconButton(onClick = { onDeletePlaylist(pl) }) {
+                                    Icon(TidoIcons.Trash, "Hapus", tint = TidoColors.TextDim, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                1 -> {
+                    if (library.albums.isEmpty()) item { Text("Belum ada album tersimpan.", color = TidoColors.TextMuted, modifier = Modifier.padding(20.dp)) }
+                    items(library.albums, key = { "alb_${it.id}" }) { alb ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().fauxGlassCard(RoundedCornerShape(14.dp), solidLite = solidLite)
+                                .clickable { onOpenAlbum(alb) }.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CoverImage(url = alb.cover, modifier = Modifier.size(50.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(alb.title, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TidoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(listOf(alb.artist, alb.year).filter { it.isNotBlank() }.joinToString(" • "), fontSize = 12.sp, color = TidoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+                2 -> {
+                    if (library.artists.isEmpty()) item { Text("Belum ada artis yang diikuti.", color = TidoColors.TextMuted, modifier = Modifier.padding(20.dp)) }
+                    items(library.artists, key = { "art_${it.id}" }) { ar ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().fauxGlassCard(RoundedCornerShape(14.dp), solidLite = solidLite)
+                                .clickable { onOpenArtist(ar) }.padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            CoverImage(url = ar.picture, circle = true, modifier = Modifier.size(50.dp))
+                            Spacer(Modifier.width(12.dp))
+                            Text(ar.name, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, color = TidoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun DetailScreen(
+    detail: DetailPayload?,
+    loading: Boolean,
+    error: String?,
+    currentTrackId: String?,
+    library: LibraryState,
+    solidLite: Boolean,
+    bottomPadding: Dp,
+    onBack: () -> Unit,
+    onPlayTracks: (List<TrackItem>, Int) -> Unit,
+    onToggleSave: (DetailPayload) -> Unit,
+    onOpenAlbum: (AlbumItem) -> Unit,
+    onToggleLike: (TrackItem) -> Unit,
+    onMoreTrack: (TrackItem) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxSize().statusBarsPadding()) {
+        Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(TidoIcons.ArrowBack, "Kembali", tint = TidoColors.TextPrimary) }
+            Text(
+                text = detail?.title ?: "Memuat...",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = TidoColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f).padding(end = 12.dp)
+            )
+        }
+        if (loading) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = TidoColors.AccentDefault) }
+            return
+        }
+        if (error != null || detail == null) {
+            Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+                Text(error ?: "Data tidak tersedia", color = TidoColors.TextMuted, textAlign = TextAlign.Center)
+            }
+            return
+        }
+        val isSaved = when (detail.kind) {
+            "album" -> library.isAlbumSaved(detail.id)
+            "artist" -> library.isArtistSaved(detail.id)
+            else -> false
+        }
+        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = bottomPadding)) {
+            item(key = "d_hdr") {
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    CoverImage(url = detail.cover, circle = detail.kind == "artist", modifier = Modifier.size(188.dp))
+                    Spacer(Modifier.height(14.dp))
+                    Text(detail.title, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = TidoColors.TextPrimary, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(4.dp))
+                    Text(listOf(detail.subtitle, detail.year).filter { it.isNotBlank() }.joinToString(" • "), fontSize = 13.sp, color = TidoColors.TextMuted, textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(16.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Button(
+                            onClick = { if (detail.tracks.isNotEmpty()) onPlayTracks(detail.tracks, 0) },
+                            shape = RoundedCornerShape(999.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = TidoColors.AccentDefault)
+                        ) {
+                            Icon(TidoIcons.Play, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text("Putar", color = Color.White, fontWeight = FontWeight.Bold)
+                        }
+                        if (detail.kind == "album" || detail.kind == "artist") {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (isSaved) Color(0x332563EB) else Color(0x1EFFFFFF))
+                                    .border(1.dp, TidoColors.BorderGlass, RoundedCornerShape(999.dp))
+                                    .clickable { onToggleSave(detail) }
+                                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                            ) {
+                                Text(if (isSaved) "Tersimpan" else "Simpan", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = TidoColors.TextPrimary)
+                            }
+                        }
+                    }
+                    Spacer(Modifier.height(16.dp))
+                }
+            }
+            itemsIndexed(detail.tracks, key = { i, t -> "dt_${t.id}_$i" }) { idx, tr ->
+                TrackRow(tr, idx + 1, tr.id == currentTrackId, library.isLiked(tr.id), true,
+                    { onPlayTracks(detail.tracks, idx) }, { onToggleLike(tr) }, { onMoreTrack(tr) })
+            }
+            if (detail.albums.isNotEmpty()) {
+                item(key = "d_albums") {
+                    Spacer(Modifier.height(12.dp))
+                    SectionHeader("Album")
+                    LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        items(detail.albums, key = { "da_${it.id}" }) { alb ->
+                            ShelfCard(alb.title, alb.year.ifBlank { alb.artist }, alb.cover, false, solidLite) { onOpenAlbum(alb) }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FilterPill(label: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(if (selected) TidoColors.AccentDefault else Color(0x1BFFFFFF))
+            .border(1.dp, if (selected) TidoColors.AccentDefault else TidoColors.BorderSoft, RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 14.dp, vertical = 6.dp)
+    ) {
+        Text(label, fontSize = 12.5.sp, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium, color = if (selected) Color.White else TidoColors.TextSecondary)
+    }
+}
+
+@Composable
+fun TrackRow(
+    track: TrackItem,
+    index: Int?,
+    isActive: Boolean,
+    isLiked: Boolean,
+    showHeart: Boolean,
+    onClick: () -> Unit,
+    onLikeClick: () -> Unit,
+    onMoreClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick)
+            .background(if (isActive) Color(0x222563EB) else Color.Transparent)
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (index != null) {
+            Text(
+                index.toString(),
+                fontSize = 12.5.sp,
+                color = if (isActive) TidoColors.AccentDefault else TidoColors.TextDim,
+                fontWeight = if (isActive) FontWeight.Bold else FontWeight.Normal,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(26.dp)
+            )
+            Spacer(Modifier.width(6.dp))
+        }
+        CoverImage(url = track.cover, modifier = Modifier.size(46.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                track.title,
+                fontSize = 14.sp,
+                fontWeight = if (isActive) FontWeight.ExtraBold else FontWeight.SemiBold,
+                color = if (isActive) Color(0xFF93C5FD) else TidoColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                if (track.durationSec > 0) "${track.artist} • ${formatDurationMs(track.durationSec * 1000L)}" else track.artist,
+                fontSize = 12.sp,
+                color = TidoColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        if (showHeart) {
+            IconButton(onClick = onLikeClick, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    if (isLiked) TidoIcons.HeartFilled else TidoIcons.HeartOutline,
+                    "Suka",
+                    tint = if (isLiked) Color(0xFFF43F5E) else TidoColors.TextMuted,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            IconButton(onClick = onMoreClick, modifier = Modifier.size(32.dp)) {
+                Icon(TidoIcons.MoreVert, "Opsi", tint = TidoColors.TextMuted, modifier = Modifier.size(18.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun MiniPlayerBar(
+    state: PlayerUiState,
+    positionProvider: () -> Long,
+    durationProvider: () -> Long,
+    onOpenFull: () -> Unit,
+    onToggleLike: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit
+) {
+    val track = state.currentTrack ?: return
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .clip(shape)
+            .background(TidoColors.MiniGlassBg, shape)
+            .border(1.dp, TidoColors.BorderGlass, shape)
+            .clickable(onClick = onOpenFull)
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 7.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CoverImage(url = track.cover, modifier = Modifier.size(42.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(track.title, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = TidoColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(track.artist, fontSize = 11.5.sp, color = TidoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                        if (state.activeQualityBadge.isNotBlank()) {
+                            Spacer(Modifier.width(6.dp))
+                            Text(state.activeQualityBadge, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF93C5FD))
+                        }
+                    }
+                }
+                IconButton(onClick = onToggleLike, modifier = Modifier.size(34.dp)) {
+                    Icon(if (state.isLiked) TidoIcons.HeartFilled else TidoIcons.HeartOutline, "Suka", tint = if (state.isLiked) Color(0xFFF43F5E) else TidoColors.TextSecondary, modifier = Modifier.size(19.dp))
+                }
+                IconButton(onClick = onTogglePlay, modifier = Modifier.size(36.dp)) {
+                    if (state.isBuffering) CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    else Icon(if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play, "Putar/Jeda", tint = Color.White, modifier = Modifier.size(22.dp))
+                }
+                IconButton(onClick = onNext, modifier = Modifier.size(34.dp)) {
+                    Icon(TidoIcons.SkipNext, "Berikutnya", tint = Color.White, modifier = Modifier.size(20.dp))
+                }
+            }
+            Canvas(modifier = Modifier.fillMaxWidth().height(2.5.dp)) {
+                val dur = durationProvider().coerceAtLeast(1L)
+                val frac = (positionProvider().toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+                drawLine(Color(0x28FFFFFF), Offset(0f, size.height / 2f), Offset(size.width, size.height / 2f), strokeWidth = size.height)
+                drawLine(Color(0xFF60A5FA), Offset(0f, size.height / 2f), Offset(size.width * frac, size.height / 2f), strokeWidth = size.height, cap = StrokeCap.Round)
+            }
+        }
+    }
+}
+
+@Composable
+fun BottomNavBar(selected: MainTab, onSelect: (MainTab) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().background(Color(0xEB0A0E18)).navigationBarsPadding()
+            .border(width = 0.5.dp, color = TidoColors.BorderSoft).padding(vertical = 8.dp),
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        MainTab.entries.forEach { tab ->
+            val active = tab == selected
+            val icon = when (tab) {
+                MainTab.HOME -> TidoIcons.Home
+                MainTab.SEARCH -> TidoIcons.Search
+                MainTab.LIBRARY -> TidoIcons.Library
+            }
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onSelect(tab) }.padding(horizontal = 20.dp, vertical = 4.dp)
+            ) {
+                Icon(icon, tab.label, tint = if (active) Color.White else TidoColors.TextDim, modifier = Modifier.size(22.dp))
+                Spacer(Modifier.height(3.dp))
+                Text(tab.label, fontSize = 11.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium, color = if (active) Color.White else TidoColors.TextDim)
+            }
+        }
+    }
+}
+
+@Composable
+fun FullPlayerOverlay(
+    visible: Boolean,
+    state: PlayerUiState,
+    solidLite: Boolean,
+    positionProvider: () -> Long,
+    durationProvider: () -> Long,
+    onCollapse: () -> Unit,
+    onToggleLike: () -> Unit,
+    onTogglePlay: () -> Unit,
+    onNext: () -> Unit,
+    onPrev: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onToggleShuffle: () -> Unit,
+    onCycleRepeat: () -> Unit,
+    onOpenLyrics: () -> Unit,
+    onOpenQueue: () -> Unit,
+    onOpenQuality: () -> Unit,
+    onStartRadio: () -> Unit,
+    onAddToPlaylist: () -> Unit
+) {
+    AnimatedVisibility(
+        visible = visible && state.currentTrack != null,
+        enter = slideInVertically(tween(260)) { it } + fadeIn(tween(180)),
+        exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(160))
+    ) {
+        val track = state.currentTrack ?: return@AnimatedVisibility
+        Box(modifier = Modifier.fillMaxSize()) {
+            AmbientBackdropLayer(ambient = state.ambient, solidLite = solidLite)
+            Column(
+                modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(horizontal = 20.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onCollapse) { Icon(TidoIcons.ChevronDown, "Tutup", tint = Color.White, modifier = Modifier.size(26.dp)) }
+                    Spacer(Modifier.weight(1f))
+                    Box(
+                        modifier = Modifier.clip(RoundedCornerShape(999.dp)).background(Color(0x28FFFFFF))
+                            .border(1.dp, TidoColors.BorderGlass, RoundedCornerShape(999.dp))
+                            .clickable(onClick = onOpenQuality).padding(horizontal = 12.dp, vertical = 5.dp)
+                    ) {
+                        Text(state.activeQualityDetail.ifBlank { state.selectedQuality.label }, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = TidoColors.TextPrimary)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onAddToPlaylist) { Icon(TidoIcons.Plus, "Tambah ke playlist", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                }
+                Spacer(Modifier.weight(0.5f))
+                CoverImage(
+                    url = track.cover,
+                    modifier = Modifier.fillMaxWidth(0.86f).aspectRatio(1f).clip(RoundedCornerShape(20.dp)).border(1.dp, Color(0x26FFFFFF), RoundedCornerShape(20.dp))
+                )
+                Spacer(Modifier.weight(0.6f))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(track.title, fontSize = 21.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Spacer(Modifier.height(3.dp))
+                        Text(listOf(track.artist, track.album).filter { it.isNotBlank() }.joinToString(" • "), fontSize = 14.sp, color = TidoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconButton(onClick = onToggleLike) {
+                        Icon(if (state.isLiked) TidoIcons.HeartFilled else TidoIcons.HeartOutline, "Suka", tint = if (state.isLiked) Color(0xFFF43F5E) else Color.White, modifier = Modifier.size(25.dp))
+                    }
+                }
+                if (!state.errorMessage.isNullOrBlank()) {
+                    Text(state.errorMessage, color = Color(0xFFFCA5A5), fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
+                }
+                Spacer(Modifier.height(10.dp))
+                IsolatedSeekBar(positionProvider, durationProvider, onSeek)
+                Spacer(Modifier.height(10.dp))
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onToggleShuffle) {
+                        Icon(TidoIcons.Shuffle, "Acak", tint = if (state.shuffle) Color(0xFF60A5FA) else TidoColors.TextDim, modifier = Modifier.size(22.dp))
+                    }
+                    IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) {
+                        Icon(TidoIcons.SkipPrev, "Sebelumnya", tint = Color.White, modifier = Modifier.size(30.dp))
+                    }
+                    Box(
+                        modifier = Modifier.size(66.dp).clip(CircleShape).background(Color.White).clickable(onClick = onTogglePlay),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (state.isBuffering) CircularProgressIndicator(color = TidoColors.BgBase, strokeWidth = 3.dp, modifier = Modifier.size(26.dp))
+                        else Icon(if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play, "Putar/Jeda", tint = TidoColors.BgBase, modifier = Modifier.size(30.dp))
+                    }
+                    IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
+                        Icon(TidoIcons.SkipNext, "Berikutnya", tint = Color.White, modifier = Modifier.size(30.dp))
+                    }
+                    Box(contentAlignment = Alignment.Center) {
+                        IconButton(onClick = onCycleRepeat) {
+                            Icon(TidoIcons.Repeat, "Ulangi", tint = if (state.repeatMode != RepeatMode.OFF) Color(0xFF60A5FA) else TidoColors.TextDim, modifier = Modifier.size(22.dp))
+                        }
+                        if (state.repeatMode == RepeatMode.ONE) {
+                            Text("1", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFF60A5FA), modifier = Modifier.padding(top = 18.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                Row(modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp), horizontalArrangement = Arrangement.SpaceEvenly) {
+                    PlayerQuickChip(TidoIcons.Lyrics, "Lirik", onOpenLyrics)
+                    PlayerQuickChip(TidoIcons.Radio, "Radio", onStartRadio)
+                    PlayerQuickChip(TidoIcons.Queue, "Antrean", onOpenQueue)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun IsolatedSeekBar(positionProvider: () -> Long, durationProvider: () -> Long, onSeek: (Long) -> Unit) {
+    var dragging by remember { mutableStateOf(false) }
+    var dragPos by remember { mutableFloatStateOf(0f) }
+    val dur = durationProvider().coerceAtLeast(1L)
+    val pos = positionProvider().coerceIn(0L, dur)
+    val sliderVal = if (dragging) dragPos else (pos.toFloat() / dur.toFloat())
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Slider(
+            value = sliderVal,
+            onValueChange = { dragging = true; dragPos = it },
+            onValueChangeFinished = { onSeek((dragPos * dur).toLong()); dragging = false },
+            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0x3DFFFFFF)),
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(formatDurationMs(if (dragging) (dragPos * dur).toLong() else pos), fontSize = 11.5.sp, color = TidoColors.TextMuted)
+            Text(formatDurationMs(dur), fontSize = 11.5.sp, color = TidoColors.TextMuted)
+        }
+    }
+}
+
+@Composable
+private fun PlayerQuickChip(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(horizontal = 18.dp, vertical = 8.dp)
+    ) {
+        Icon(icon, label, tint = TidoColors.TextSecondary, modifier = Modifier.size(21.dp))
+        Spacer(Modifier.height(4.dp))
+        Text(label, fontSize = 11.5.sp, color = TidoColors.TextSecondary)
+    }
+}
+
+@Composable
+fun LyricsOverlay(
+    visible: Boolean,
+    track: TrackItem?,
+    ambient: AmbientBackdrop?,
+    solidLite: Boolean,
+    lyrics: LyricsData?,
+    loading: Boolean,
+    positionProvider: () -> Long,
+    onReload: () -> Unit,
+    onSeek: (Long) -> Unit,
+    onClose: () -> Unit
+) {
+    AnimatedVisibility(visible = visible && track != null, enter = fadeIn(tween(180)), exit = fadeOut(tween(160))) {
+        if (track == null) return@AnimatedVisibility
+        val lines = lyrics?.lines.orEmpty()
+        val listState = rememberLazyListState()
+        val posMs = positionProvider()
+        val activeIdx = remember(lines, posMs) {
+            var found = -1
+            for (i in lines.indices) {
+                if (posMs >= lines[i].startMs - 80L) found = i else break
+            }
+            found
+        }
+        LaunchedEffect(activeIdx) {
+            if (activeIdx in lines.indices) listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+        }
+        Box(modifier = Modifier.fillMaxSize()) {
+            AmbientBackdropLayer(ambient = ambient, solidLite = solidLite)
+            Box(modifier = Modifier.fillMaxSize().background(Color(0x88080B14)))
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    CoverImage(url = track.cover, modifier = Modifier.size(44.dp))
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(track.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            if (!lyrics?.sourceLabel.isNullOrBlank()) "${track.artist} • ${lyrics?.sourceLabel}" else track.artist,
+                            fontSize = 12.sp,
+                            color = TidoColors.TextMuted,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    IconButton(onClick = onReload) { Icon(TidoIcons.Refresh, "Muat ulang lirik", tint = Color.White, modifier = Modifier.size(20.dp)) }
+                    IconButton(onClick = onClose) { Icon(TidoIcons.Close, "Tutup", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    when {
+                        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
+                        lines.isNotEmpty() -> {
+                            val dir = if (lyrics?.rtl == true) LayoutDirection.Rtl else LayoutDirection.Ltr
+                            CompositionLocalProvider(LocalLayoutDirection provides dir) {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize(),
+                                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 64.dp),
+                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                ) {
+                                    itemsIndexed(lines, key = { i, l -> "ly_${i}_${l.startMs}" }) { i, line ->
+                                        val isCur = i == activeIdx
+                                        val dist = if (activeIdx < 0) 1 else abs(i - activeIdx)
+                                        val alpha = when {
+                                            isCur -> 1f
+                                            dist == 1 -> 0.56f
+                                            dist == 2 -> 0.36f
+                                            else -> 0.24f
+                                        }
+                                        val textToShow = if (isCur && line.words.isNotEmpty()) {
+                                            buildAnnotatedString {
+                                                line.words.forEachIndexed { wi, w ->
+                                                    val sung = posMs >= w.startMs - 20L
+                                                    pushStyle(SpanStyle(color = Color.White.copy(alpha = if (sung) 1f else 0.42f)))
+                                                    append(w.text)
+                                                    pop()
+                                                    if (wi != line.words.lastIndex && !w.text.endsWith(" ")) append(" ")
+                                                }
+                                            }
+                                        } else {
+                                            buildAnnotatedString {
+                                                pushStyle(SpanStyle(color = Color.White.copy(alpha = alpha)))
+                                                append(line.text.ifBlank { "♪" })
+                                                pop()
+                                            }
+                                        }
+                                        Text(
+                                            text = textToShow,
+                                            fontSize = if (isCur) 24.sp else 20.sp,
+                                            lineHeight = if (isCur) 31.sp else 26.sp,
+                                            fontWeight = if (isCur) FontWeight.ExtraBold else FontWeight.Bold,
+                                            modifier = Modifier.fillMaxWidth().clickable { onSeek(line.startMs) }.padding(vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        !lyrics?.plain.isNullOrBlank() -> {
+                            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp)) {
+                                item { Text(lyrics!!.plain, color = TidoColors.TextSecondary, fontSize = 18.sp, lineHeight = 28.sp) }
+                            }
+                        }
+                        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("Lirik tidak tersedia untuk lagu ini.", color = TidoColors.TextMuted, fontSize = 14.sp)
+                        }
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().height(52.dp).align(Alignment.TopCenter).background(Brush.verticalGradient(listOf(Color(0xDD080B14), Color.Transparent))))
+                    Box(modifier = Modifier.fillMaxWidth().height(60.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE8080B14)))))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun SheetOverlay(visible: Boolean, onDismiss: () -> Unit, content: @Composable () -> Unit) {
+    AnimatedVisibility(visible = visible, enter = fadeIn(tween(150)), exit = fadeOut(tween(140))) {
+        val consume = remember { MutableInteractionSource() }
+        Box(
+            modifier = Modifier.fillMaxSize().background(TidoColors.Scrim).clickable(onClick = onDismiss),
+            contentAlignment = Alignment.BottomCenter
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 540.dp)
+                    .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .background(Brush.verticalGradient(listOf(TidoColors.SheetTop, TidoColors.SheetBottom)))
+                    .border(1.dp, TidoColors.BorderGlass, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                    .clickable(interactionSource = consume, indication = null) {}
+                    .navigationBarsPadding()
+                    .padding(bottom = 14.dp)
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
+fun QueueSheetContent(queue: List<TrackItem>, currentIndex: Int, onSelect: (Int) -> Unit, onClose: () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Daftar Putar Aktif (${queue.size})", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = Modifier.weight(1f))
+        IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) { Icon(TidoIcons.Close, "Tutup", tint = TidoColors.TextMuted, modifier = Modifier.size(20.dp)) }
+    }
+    HorizontalDivider(color = TidoColors.BorderSoft)
+    LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 420.dp)) {
+        itemsIndexed(queue, key = { i, t -> "q_${i}_${t.id}" }) { idx, tr ->
+            TrackRow(tr, idx + 1, idx == currentIndex, false, false, { onSelect(idx) }, {}, {})
+        }
+    }
+}
+
+@Composable
+fun QualitySheetContent(selected: AudioQualityOption, onSelect: (AudioQualityOption) -> Unit, onClose: () -> Unit) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Kualitas Audio", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = Modifier.weight(1f))
+        IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) { Icon(TidoIcons.Close, "Tutup", tint = TidoColors.TextMuted, modifier = Modifier.size(20.dp)) }
+    }
+    HorizontalDivider(color = TidoColors.BorderSoft)
+    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        AudioQualityOption.entries.forEach { opt ->
+            val active = opt == selected
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (active) Color(0x2E2563EB) else Color(0x12FFFFFF))
+                    .border(1.dp, if (active) TidoColors.AccentDefault else TidoColors.BorderSoft, RoundedCornerShape(14.dp))
+                    .clickable { onSelect(opt) }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(opt.label, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text(opt.subtitle, fontSize = 12.sp, color = TidoColors.TextMuted)
+                }
+                if (active) Icon(TidoIcons.Check, null, tint = Color(0xFF60A5FA), modifier = Modifier.size(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+fun AccountSheetContent(
+    user: UserProfile?,
+    solidLite: Boolean,
+    onToggleSolidLite: (Boolean) -> Unit,
+    onOpenDiscordLogin: () -> Unit,
+    onLogout: () -> Unit,
+    onClose: () -> Unit
+) {
+    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+        Text("Akun & Performa", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White, modifier = Modifier.weight(1f))
+        IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) { Icon(TidoIcons.Close, "Tutup", tint = TidoColors.TextMuted, modifier = Modifier.size(20.dp)) }
+    }
+    HorizontalDivider(color = TidoColors.BorderSoft)
+    Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (user != null) {
+            Column(
+                modifier = Modifier.fillMaxWidth().background(Color(0x14FFFFFF), RoundedCornerShape(14.dp))
+                    .border(1.dp, TidoColors.BorderSoft, RoundedCornerShape(14.dp)).padding(14.dp)
+            ) {
+                Text(user.displayName.ifBlank { user.username }, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+                Text("@${user.username} • ${user.role.uppercase()}", fontSize = 12.sp, color = TidoColors.TextMuted)
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    if (user.unlimited) "Kuota harian: Unlimited" else "Kuota hari ini: ${user.remaining ?: 0} / ${user.dailyLimit ?: 0} lagu",
+                    fontSize = 12.5.sp,
+                    color = TidoColors.TextSecondary
+                )
+                if (user.expiresAt.isNotBlank() && !user.permanent) {
+                    Text("Berlaku sampai: ${user.expiresAt}", fontSize = 11.5.sp, color = TidoColors.TextDim)
+                }
+            }
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().background(Color(0x12FFFFFF), RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Mode Kartu Ultra-Ringan", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Otomatis aktif di perangkat entry-level (Helio G88)", fontSize = 11.5.sp, color = TidoColors.TextMuted)
+            }
+            Switch(checked = solidLite, onCheckedChange = onToggleSolidLite, colors = SwitchDefaults.colors(checkedTrackColor = TidoColors.AccentDefault))
+        }
+        Button(
+            onClick = onOpenDiscordLogin,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF4752C4)),
+            modifier = Modifier.fillMaxWidth().height(44.dp)
+        ) { Text("Pengaturan Login Discord RPC", color = Color.White, fontWeight = FontWeight.Bold) }
+        Button(
+            onClick = onLogout,
+            shape = RoundedCornerShape(12.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0x33EF4444)),
+            modifier = Modifier.fillMaxWidth().height(44.dp)
+        ) {
+            Icon(TidoIcons.Logout, null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+            Text("Keluar", color = Color(0xFFFCA5A5), fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+fun CreatePlaylistDialog(onCreate: (String) -> Unit, onDismiss: () -> Unit) {
+    var name by remember { mutableStateOf("") }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(TidoColors.SheetTop)
+                .border(1.dp, TidoColors.BorderGlass, RoundedCornerShape(18.dp)).padding(20.dp)
+        ) {
+            Text("Playlist Baru", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(60) },
+                placeholder = { Text("Nama playlist") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedTextColor = Color.White,
+                    unfocusedTextColor = Color.White,
+                    focusedBorderColor = TidoColors.AccentDefault,
+                    unfocusedBorderColor = TidoColors.BorderGlass
+                )
+            )
+            Spacer(Modifier.height(16.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                TextButton(onClick = onDismiss) { Text("Batal", color = TidoColors.TextMuted) }
+                Spacer(Modifier.width(8.dp))
+                Button(
+                    onClick = { if (name.isNotBlank()) onCreate(name.trim()) },
+                    enabled = name.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(containerColor = TidoColors.AccentDefault)
+                ) { Text("Buat", color = Color.White) }
+            }
+        }
+    }
+}
+
+@Composable
+fun AddToPlaylistDialog(
+    track: TrackItem,
+    playlists: List<PlaylistItem>,
+    onPick: (PlaylistItem) -> Unit,
+    onCreateNew: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(TidoColors.SheetTop)
+                .border(1.dp, TidoColors.BorderGlass, RoundedCornerShape(18.dp)).padding(18.dp)
+        ) {
+            Text("Tambah ke Playlist", fontSize = 16.5.sp, fontWeight = FontWeight.ExtraBold, color = Color.White)
+            Text(track.title, fontSize = 12.sp, color = TidoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(12.dp))
+            LazyColumn(modifier = Modifier.heightIn(max = 260.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0x242563EB))
+                            .clickable(onClick = onCreateNew).padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(TidoIcons.Plus, null, tint = Color(0xFF93C5FD), modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text("Buat Playlist Baru", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold)
+                    }
+                }
+                items(playlists.filter { !it.isLiked }, key = { "pick_${it.id}" }) { pl ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0x12FFFFFF))
+                            .clickable { onPick(pl) }.padding(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(TidoIcons.MusicNote, null, tint = TidoColors.TextMuted, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Text(pl.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("${pl.tracks.size}", color = TidoColors.TextDim, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
