@@ -1400,70 +1400,17 @@ fun FullPlayerOverlay(
 
                 Spacer(Modifier.weight(0.55f))
 
-                // Case + piringan vinyl bergalur mengintip jelas di kanan seperti video_1.mp4
-                Box(
+                // Case + piringan vinyl + tumpukan kartu miring
+                VinylCoverStack(
                     modifier = Modifier
-                        .fillMaxWidth(0.92f)
-                        .aspectRatio(1.18f),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .aspectRatio(1.08f),
+                    accentColor = accent
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight(0.88f)
-                            .aspectRatio(1f)
-                            .align(Alignment.CenterEnd)
-                            .drawBehind {
-                                val c = Offset(size.width / 2f, size.height / 2f)
-                                val r = size.minDimension / 2f
-                                drawCircle(
-                                    brush = Brush.sweepGradient(
-                                        listOf(
-                                            Color(0xFF0A0B0E),
-                                            Color(0xFF282B34),
-                                            Color(0xFF0C0D11),
-                                            Color(0xFF23262F),
-                                            Color(0xFF0A0B0E)
-                                        ),
-                                        center = c
-                                    ),
-                                    radius = r,
-                                    center = c
-                                )
-                                for (step in 1..15) {
-                                    val gr = r * (0.38f + step * 0.04f)
-                                    drawCircle(
-                                        color = if (step % 2 == 0) Color(0x22FFFFFF) else Color(0x3A000000),
-                                        radius = gr,
-                                        center = c,
-                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.1f)
-                                    )
-                                }
-                                drawCircle(
-                                    color = Color(0x33FFFFFF),
-                                    radius = r,
-                                    center = c,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4f)
-                                )
-                            }
+                    CoverImage(
+                        url = track.cover,
+                        modifier = Modifier.fillMaxSize()
                     )
-                    // Bingkai luar cover seperti kotak CD/vinyl di video_1.mp4
-                    Box(
-                        modifier = Modifier
-                            .fillMaxHeight(0.96f)
-                            .aspectRatio(1f)
-                            .align(Alignment.CenterStart)
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Color(0x24FFFFFF))
-                            .border(1.dp, Color(0x30FFFFFF), RoundedCornerShape(18.dp))
-                            .padding(3.dp)
-                    ) {
-                        CoverImage(
-                            url = track.cover,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(RoundedCornerShape(15.dp))
-                        )
-                    }
                 }
 
                 Spacer(Modifier.weight(0.58f))
