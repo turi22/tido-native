@@ -736,7 +736,18 @@ private fun TidoAppRoot(
             onAddToPlaylist = { playlistTargetTrack = pState.currentTrack },
             onOpenPeq = { showPeqModal = true },
             lyrics = lyricsData,
-            lyricsLoading = lyricsLoading
+            lyricsLoading = lyricsLoading,
+            onSelectQueueIndex = { idx -> player.playAtQueueIndex(idx) },
+            onToggleAutoplayRadio = {
+                val cur = pState.repeatMode
+                val next = if (cur == id.thuhri.tido.player.RepeatMode.RADIO) {
+                    id.thuhri.tido.player.RepeatMode.OFF
+                } else {
+                    id.thuhri.tido.player.RepeatMode.RADIO
+                }
+                player.setRepeatMode(next)
+                onToast(if (next == id.thuhri.tido.player.RepeatMode.RADIO) "Autoplay Radio: ON" else "Autoplay Radio: OFF")
+            }
         )
 
         LyricsOverlay(

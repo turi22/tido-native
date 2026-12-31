@@ -122,6 +122,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.text.withStyle
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
@@ -1353,7 +1357,9 @@ fun FullPlayerOverlay(
     onOpenPeq: (() -> Unit)? = null,
     onDownload: (() -> Unit)? = null,
     lyrics: LyricsData? = null,
-    lyricsLoading: Boolean = false
+    lyricsLoading: Boolean = false,
+    onSelectQueueIndex: (Int) -> Unit = {},
+    onToggleAutoplayRadio: () -> Unit = {}
 ) {
     AnimatedVisibility(
         visible = visible && state.currentTrack != null,
@@ -1373,6 +1379,9 @@ fun FullPlayerOverlay(
             stripMode = safe
             fpPrefs.edit().putString("fp_strip_mode", safe).apply()
         }
+        val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+        val fpScope = rememberCoroutineScope()
+        val queueDimProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
         val accentDark = remember(accent) {
             Color(
                 red = (accent.red * 0.35f).coerceIn(0f, 1f),
@@ -1389,6 +1398,13 @@ fun FullPlayerOverlay(
 
         Box(modifier = Modifier.fillMaxSize()) {
             AmbientBackdropLayer(ambient = state.ambient, solidLite = solidLite)
+            if (queueDimProgress > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color(0xFF070A16).copy(alpha = 0.48f * queueDimProgress))
+                )
+            }
             Column(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1425,22 +1441,30 @@ fun FullPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(accent)
+                                .background(if (pagerState.currentPage == 0) accent else Color.Transparent)
+                                .clickable { fpScope.launch { pagerState.animateScrollToPage(0) } }
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
-                            Text("Pemutar", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = accentFg)
+                            Text(
+                                "Pemutar",
+                                fontSize = 11.5.sp,
+                                fontWeight = if (pagerState.currentPage == 0) FontWeight.Bold else FontWeight.Medium,
+                                color = if (pagerState.currentPage == 0) accentFg else TidoColors.TextSecondary
+                            )
                         }
+                        val qActive = pagerState.currentPage == 1
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .clickable(onClick = onOpenQueue)
+                                .background(if (qActive) accent else Color.Transparent)
+                                .clickable { fpScope.launch { pagerState.animateScrollToPage(1) } }
                                 .padding(horizontal = 11.dp, vertical = 5.dp)
                         ) {
                             Text(
                                 "Daftar Putar (${state.queue.size})",
                                 fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = TidoColors.TextSecondary
+                                fontWeight = if (qActive) FontWeight.Bold else FontWeight.Medium,
+                                color = if (qActive) accentFg else TidoColors.TextSecondary
                             )
                         }
                     }
@@ -1496,6 +1520,16 @@ fun FullPlayerOverlay(
                     }
                 }
 
+                HorizontalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxWidth().weight(1f),
+                    beyondViewportPageCount = 1
+                ) { page ->
+                    if (page == 0) {
+                        Column(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
                 Spacer(Modifier.weight(0.32f))
 
                 // Case + piringan vinyl + tumpukan kartu miring
@@ -1930,35 +1964,76 @@ fun FullPlayerOverlay(
                     }
                 }
 
-                // Indikator 2 titik bawah (Pemutar / Daftar Putar)
+                        }
+                    } else {
+                        FpQueuePage(
+                            queue = state.queue,
+                            currentIndex = state.currentIndex,
+                            autoplayRadio = state.repeatMode == RepeatMode.RADIO,
+                            accent = accent,
+                            accentSoft = accentSoft,
+                            accentFg = accentFg,
+                            onToggleAutoplayRadio = onToggleAutoplayRadio,
+                            onStartRadio = onStartRadio,
+                            onSelect = onSelectQueueIndex,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+                }
+
+                // Indikator 2 titik bawah tersinkron dengan HorizontalPager (Pemutar / Daftar Putar)
                 Row(
-                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
+                    modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val onNow = pagerState.currentPage == 0
+                    val onQueue = pagerState.currentPage == 1
                     Box(
                         modifier = Modifier
-                            .size(width = 18.dp, height = 5.dp)
+                            .size(width = if (onNow) 18.dp else 6.dp, height = if (onNow) 5.dp else 6.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .clickable { fpScope.launch { pagerState.animateScrollToPage(0) } }
                             .drawBehind {
-                                drawRoundRect(
-                                    color = accent.copy(alpha = 0.42f),
-                                    topLeft = Offset(-2.dp.toPx(), -2.dp.toPx()),
-                                    size = androidx.compose.ui.geometry.Size(size.width + 4.dp.toPx(), size.height + 4.dp.toPx()),
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(99.dp.toPx(), 99.dp.toPx())
-                                )
-                                drawRoundRect(
-                                    color = accent,
-                                    size = size,
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(99.dp.toPx(), 99.dp.toPx())
-                                )
+                                if (onNow) {
+                                    drawRoundRect(
+                                        color = accent.copy(alpha = 0.42f),
+                                        topLeft = Offset(-2.dp.toPx(), -2.dp.toPx()),
+                                        size = androidx.compose.ui.geometry.Size(size.width + 4.dp.toPx(), size.height + 4.dp.toPx()),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(99.dp.toPx(), 99.dp.toPx())
+                                    )
+                                    drawRoundRect(
+                                        color = accent,
+                                        size = size,
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(99.dp.toPx(), 99.dp.toPx())
+                                    )
+                                } else {
+                                    drawCircle(color = Color.White.copy(alpha = 0.30f))
+                                }
                             }
                     )
                     Box(
                         modifier = Modifier
-                            .size(6.dp)
-                            .clip(CircleShape)
-                            .background(Color.White.copy(alpha = 0.30f))
-                            .clickable(onClick = onOpenQueue)
+                            .size(width = if (onQueue) 18.dp else 6.dp, height = if (onQueue) 5.dp else 6.dp)
+                            .clip(RoundedCornerShape(99.dp))
+                            .clickable { fpScope.launch { pagerState.animateScrollToPage(1) } }
+                            .drawBehind {
+                                if (onQueue) {
+                                    drawRoundRect(
+                                        color = accent.copy(alpha = 0.42f),
+                                        topLeft = Offset(-2.dp.toPx(), -2.dp.toPx()),
+                                        size = androidx.compose.ui.geometry.Size(size.width + 4.dp.toPx(), size.height + 4.dp.toPx()),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(99.dp.toPx(), 99.dp.toPx())
+                                    )
+                                    drawRoundRect(
+                                        color = accent,
+                                        size = size,
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(99.dp.toPx(), 99.dp.toPx())
+                                    )
+                                } else {
+                                    drawCircle(color = Color.White.copy(alpha = 0.30f))
+                                }
+                            }
                     )
                 }
             }
@@ -2882,6 +2957,187 @@ fun AddToPlaylistDialog(
                         Spacer(Modifier.width(10.dp))
                         Text(pl.name, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text("${pl.tracks.size}", color = TidoColors.TextDim, fontSize = 12.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun FpQueuePage(
+    queue: List<TrackItem>,
+    currentIndex: Int,
+    autoplayRadio: Boolean,
+    accent: Color,
+    accentSoft: Color,
+    accentFg: Color,
+    onToggleAutoplayRadio: () -> Unit,
+    onStartRadio: () -> Unit,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.padding(top = 10.dp, bottom = 6.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    if (queue.isEmpty()) "Daftar Putar Kosong" else "Daftar Putar",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color.White
+                )
+                Text(
+                    when {
+                        queue.isEmpty() -> "Putar lagu dari Album, Playlist, atau Pencarian untuk mengisi Daftar Putar"
+                        autoplayRadio -> "Mode Autoplay Radio aktif (${queue.size} lagu dalam antrean)"
+                        else -> "${queue.size} lagu dalam daftar putar"
+                    },
+                    fontSize = 12.sp,
+                    color = Color(0xFF94A3B8),
+                    maxLines = 2
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(if (autoplayRadio) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
+                        .border(
+                            1.dp,
+                            if (autoplayRadio) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
+                            RoundedCornerShape(999.dp)
+                        )
+                        .clickable(onClick = onToggleAutoplayRadio)
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Text(
+                        "Autoplay Radio: ${if (autoplayRadio) "ON" else "OFF"}",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (autoplayRadio) accentSoft else Color.White.copy(alpha = 0.9f),
+                        maxLines = 1
+                    )
+                }
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accent)
+                        .clickable(onClick = onStartRadio)
+                        .padding(horizontal = 13.dp, vertical = 7.dp)
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(TidoIcons.Radio, null, tint = accentFg, modifier = Modifier.size(13.dp))
+                        Text(
+                            "Ganti ke Radio",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = accentFg,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(6.dp))
+
+        if (queue.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    "Belum ada lagu dalam Daftar Putar.",
+                    fontSize = 13.sp,
+                    color = Color(0xFF94A3B8)
+                )
+            }
+        } else {
+            val listState = rememberLazyListState()
+            LaunchedEffect(currentIndex) {
+                if (currentIndex in queue.indices) {
+                    listState.animateScrollToItem((currentIndex - 1).coerceAtLeast(0))
+                }
+            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                contentPadding = PaddingValues(bottom = 12.dp)
+            ) {
+                itemsIndexed(queue, key = { i, t -> "fpq_${i}_${t.id}" }) { idx, tr ->
+                    val isPlaying = idx == currentIndex
+                    val isHistory = idx < currentIndex
+                    val rowBg = when {
+                        isPlaying -> accent.copy(alpha = 0.24f)
+                        isHistory -> Color(0x8F04070E)
+                        else -> Color.White.copy(alpha = 0.068f)
+                    }
+                    val rowBorder = when {
+                        isPlaying -> accent.copy(alpha = 0.50f)
+                        isHistory -> Color.White.copy(alpha = 0.05f)
+                        else -> Color.White.copy(alpha = 0.11f)
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(rowBg)
+                            .border(0.9.dp, rowBorder, RoundedCornerShape(12.dp))
+                            .clickable { onSelect(idx) }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            "${idx + 1}",
+                            fontSize = 11.5.sp,
+                            fontWeight = if (isPlaying) FontWeight.ExtraBold else FontWeight.Medium,
+                            color = if (isPlaying) accentSoft else if (isHistory) Color.White.copy(alpha = 0.35f) else TidoColors.TextMuted,
+                            modifier = Modifier.width(24.dp),
+                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                        )
+                        CoverImage(
+                            url = tr.cover,
+                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                tr.title,
+                                fontSize = 13.5.sp,
+                                fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.SemiBold,
+                                color = if (isPlaying) Color.White else if (isHistory) Color.White.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.94f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                tr.artist,
+                                fontSize = 11.5.sp,
+                                color = if (isPlaying) accentSoft.copy(alpha = 0.88f) else Color(0xFF94A3B8).copy(alpha = if (isHistory) 0.55f else 0.9f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isPlaying) {
+                            Spacer(Modifier.width(6.dp))
+                            Icon(
+                                VisualizerBarsIcon,
+                                "Sedang diputar",
+                                tint = accentSoft,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
