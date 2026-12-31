@@ -136,45 +136,43 @@ fun AmbientBackdropLayer(ambient: AmbientBackdrop?, solidLite: Boolean) {
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
                     filterQuality = FilterQuality.Low,
-                    modifier = Modifier.fillMaxSize().alpha(0.46f)
+                    modifier = Modifier.fillMaxSize().alpha(0.50f)
                 )
             }
-            // Dual-tone radial glow mirip web_player.html (atas hangat dari cover, bawah lembut aksen)
             Spacer(
                 modifier = Modifier.fillMaxSize().drawBehind {
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                accent.copy(alpha = if (solidLite) 0.42f else 0.34f),
+                                accent.copy(alpha = if (solidLite) 0.44f else 0.36f),
                                 accent.copy(alpha = 0.08f),
                                 Color.Transparent
                             ),
-                            center = Offset(size.width * 0.25f, size.height * 0.14f),
-                            radius = size.maxDimension * 0.62f
+                            center = Offset(size.width * 0.22f, size.height * 0.14f),
+                            radius = size.maxDimension * 0.65f
                         )
                     )
                     drawRect(
                         brush = Brush.radialGradient(
                             colors = listOf(
-                                Color(ambient.accentR, ambient.accentG, ambient.accentB, if (solidLite) 95 else 78),
+                                Color(ambient.accentR, ambient.accentG, ambient.accentB, if (solidLite) 105 else 88),
                                 Color.Transparent
                             ),
-                            center = Offset(size.width * 0.80f, size.height * 0.44f),
-                            radius = size.maxDimension * 0.56f
+                            center = Offset(size.width * 0.82f, size.height * 0.42f),
+                            radius = size.maxDimension * 0.58f
                         )
                     )
                 }
             )
         }
-        // Vignette vertikal agar teks & kontrol tetap kontras tanpa membunuh warna ambient
         Box(
             modifier = Modifier.fillMaxSize().background(
                 Brush.verticalGradient(
                     listOf(
-                        Color(0x40090B10),
-                        Color(0x880B0D14),
-                        Color(0xDC090A0F),
-                        Color(0xF507080C)
+                        Color(0x14090B10),
+                        Color(0x4C0B0D14),
+                        Color(0xB8090A0F),
+                        Color(0xEE07080C)
                     )
                 )
             )
@@ -1293,7 +1291,8 @@ fun FullPlayerOverlay(
     onOpenQuality: () -> Unit,
     onStartRadio: () -> Unit,
     onAddToPlaylist: () -> Unit,
-    onOpenPeq: (() -> Unit)? = null
+    onOpenPeq: (() -> Unit)? = null,
+    onDownload: (() -> Unit)? = null
 ) {
     AnimatedVisibility(
         visible = visible && state.currentTrack != null,
@@ -1302,6 +1301,14 @@ fun FullPlayerOverlay(
     ) {
         val track = state.currentTrack ?: return@AnimatedVisibility
         val accent = remember(state.ambient) { eqAccentColor(state.ambient) }
+        val accentDark = remember(accent) {
+            Color(
+                red = (accent.red * 0.35f).coerceIn(0f, 1f),
+                green = (accent.green * 0.35f).coerceIn(0f, 1f),
+                blue = (accent.blue * 0.35f).coerceIn(0f, 1f),
+                alpha = 1f
+            )
+        }
         val dur = durationProvider().coerceAtLeast(1L)
         val pos = positionProvider().coerceIn(0L, dur)
         var dragging by remember { mutableStateOf(false) }
@@ -1318,7 +1325,7 @@ fun FullPlayerOverlay(
                     .padding(horizontal = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Header: Collapse | Pill Pemutar/Daftar Putar | Badge Kualitas
+                // Header
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
@@ -1335,7 +1342,6 @@ fun FullPlayerOverlay(
                         Icon(TidoIcons.ChevronDown, "Tutup", tint = Color.White, modifier = Modifier.size(22.dp))
                     }
                     Spacer(Modifier.weight(1f))
-                    // Pill switcher Pemutar / Daftar Putar
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
@@ -1359,7 +1365,7 @@ fun FullPlayerOverlay(
                                 .padding(horizontal = 11.dp, vertical = 5.dp)
                         ) {
                             Text(
-                                "Daftar (${state.queue.size})",
+                                "Daftar Putar (${state.queue.size})",
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = TidoColors.TextSecondary
@@ -1390,41 +1396,75 @@ fun FullPlayerOverlay(
 
                 Spacer(Modifier.weight(0.55f))
 
-                // Cover Art + piringan vinyl mengintip dari kanan
+                // Case + piringan vinyl bergalur mengintip jelas di kanan seperti video_1.mp4
                 Box(
-                    modifier = Modifier.fillMaxWidth(0.86f).aspectRatio(1f),
+                    modifier = Modifier
+                        .fillMaxWidth(0.92f)
+                        .aspectRatio(1.18f),
                     contentAlignment = Alignment.Center
                 ) {
                     Box(
                         modifier = Modifier
-                            .fillMaxSize(0.88f)
+                            .fillMaxHeight(0.88f)
+                            .aspectRatio(1f)
                             .align(Alignment.CenterEnd)
-                            .clip(CircleShape)
-                            .background(
-                                Brush.radialGradient(
-                                    listOf(
-                                        Color(0xFF1F222A),
-                                        Color(0xFF0B0D12),
-                                        Color(0xFF1A1D24),
-                                        Color(0xFF0A0B0F)
-                                    )
+                            .drawBehind {
+                                val c = Offset(size.width / 2f, size.height / 2f)
+                                val r = size.minDimension / 2f
+                                drawCircle(
+                                    brush = Brush.sweepGradient(
+                                        listOf(
+                                            Color(0xFF0A0B0E),
+                                            Color(0xFF282B34),
+                                            Color(0xFF0C0D11),
+                                            Color(0xFF23262F),
+                                            Color(0xFF0A0B0E)
+                                        ),
+                                        center = c
+                                    ),
+                                    radius = r,
+                                    center = c
                                 )
-                            )
-                            .border(1.dp, Color(0x22FFFFFF), CircleShape)
+                                for (step in 1..15) {
+                                    val gr = r * (0.38f + step * 0.04f)
+                                    drawCircle(
+                                        color = if (step % 2 == 0) Color(0x22FFFFFF) else Color(0x3A000000),
+                                        radius = gr,
+                                        center = c,
+                                        style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.1f)
+                                    )
+                                }
+                                drawCircle(
+                                    color = Color(0x33FFFFFF),
+                                    radius = r,
+                                    center = c,
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.4f)
+                                )
+                            }
                     )
-                    CoverImage(
-                        url = track.cover,
+                    // Bingkai luar cover seperti kotak CD/vinyl di video_1.mp4
+                    Box(
                         modifier = Modifier
-                            .fillMaxSize(0.94f)
+                            .fillMaxHeight(0.96f)
+                            .aspectRatio(1f)
                             .align(Alignment.CenterStart)
-                            .clip(RoundedCornerShape(20.dp))
-                            .border(1.dp, Color(0x30FFFFFF), RoundedCornerShape(20.dp))
-                    )
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Color(0x24FFFFFF))
+                            .border(1.dp, Color(0x30FFFFFF), RoundedCornerShape(18.dp))
+                            .padding(3.dp)
+                    ) {
+                        CoverImage(
+                            url = track.cover,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(15.dp))
+                        )
+                    }
                 }
 
-                Spacer(Modifier.weight(0.6f))
+                Spacer(Modifier.weight(0.58f))
 
-                // Judul/Artis/Album + Action Pill kanan
+                // Metadata + Action Pill
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1471,28 +1511,73 @@ fun FullPlayerOverlay(
                     Text(state.errorMessage, color = Color(0xFFFCA5A5), fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
                 }
 
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
 
-                // Seekbar dengan aksen cover
-                Slider(
-                    value = sliderVal,
-                    onValueChange = { dragging = true; dragPos = it },
-                    onValueChangeFinished = { onSeek((dragPos * dur).toLong()); dragging = false },
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color.White,
-                        activeTrackColor = accent,
-                        inactiveTrackColor = Color(0x36FFFFFF)
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                )
+                // Seekbar gradasi gelap -> aksen -> putih terang + thumb glow
+                Box(
+                    modifier = Modifier.fillMaxWidth().height(26.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Spacer(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(26.dp)
+                            .drawBehind {
+                                val trackH = 5.dp.toPx()
+                                val y = (size.height - trackH) / 2f
+                                val activeW = (size.width * sliderVal).coerceIn(0f, size.width)
+                                drawRoundRect(
+                                    color = Color(0x32FFFFFF),
+                                    topLeft = Offset(0f, y),
+                                    size = androidx.compose.ui.geometry.Size(size.width, trackH),
+                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH, trackH)
+                                )
+                                if (activeW > 1f) {
+                                    drawRoundRect(
+                                        brush = Brush.horizontalGradient(
+                                            colors = listOf(accentDark, accent, Color.White),
+                                            startX = 0f,
+                                            endX = activeW
+                                        ),
+                                        topLeft = Offset(0f, y),
+                                        size = androidx.compose.ui.geometry.Size(activeW, trackH),
+                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH, trackH)
+                                    )
+                                }
+                                val tx = activeW.coerceIn(7.dp.toPx(), size.width - 7.dp.toPx())
+                                val ty = size.height / 2f
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        listOf(accent.copy(alpha = 0.78f), Color.Transparent),
+                                        center = Offset(tx, ty),
+                                        radius = 16.dp.toPx()
+                                    ),
+                                    radius = 16.dp.toPx(),
+                                    center = Offset(tx, ty)
+                                )
+                                drawCircle(Color.White, radius = 6.dp.toPx(), center = Offset(tx, ty))
+                            }
+                    )
+                    Slider(
+                        value = sliderVal,
+                        onValueChange = { dragging = true; dragPos = it },
+                        onValueChangeFinished = { onSeek((dragPos * dur).toLong()); dragging = false },
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color.Transparent,
+                            activeTrackColor = Color.Transparent,
+                            inactiveTrackColor = Color.Transparent
+                        ),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(formatDurationMs(if (dragging) (dragPos * dur).toLong() else pos), fontSize = 11.5.sp, color = TidoColors.TextMuted)
                     Text(formatDurationMs(dur), fontSize = 11.5.sp, color = TidoColors.TextMuted)
                 }
 
-                Spacer(Modifier.height(12.dp))
+                Spacer(Modifier.height(10.dp))
 
-                // Kontrol utama: Play/Pause kaca bergaris aksen
+                // Kontrol utama: Play/Pause dengan halo radial glow
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceEvenly,
@@ -1511,17 +1596,39 @@ fun FullPlayerOverlay(
                     }
                     Box(
                         modifier = Modifier
-                            .size(68.dp)
-                            .clip(CircleShape)
-                            .background(Color(0x28FFFFFF))
-                            .border(2.dp, accent.copy(alpha = 0.85f), CircleShape)
-                            .clickable(onClick = onTogglePlay),
+                            .size(86.dp)
+                            .drawBehind {
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        colors = listOf(
+                                            accent.copy(alpha = 0.58f),
+                                            accent.copy(alpha = 0.16f),
+                                            Color.Transparent
+                                        )
+                                    ),
+                                    radius = size.minDimension / 2f
+                                )
+                            },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (state.isBuffering) {
-                            CircularProgressIndicator(color = Color.White, strokeWidth = 2.8.dp, modifier = Modifier.size(26.dp))
-                        } else {
-                            Icon(if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play, "Putar/Jeda", tint = Color.White, modifier = Modifier.size(30.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(66.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    Brush.radialGradient(
+                                        listOf(accent.copy(alpha = 0.30f), Color(0xCC12141A))
+                                    )
+                                )
+                                .border(1.8.dp, accent.copy(alpha = 0.94f), CircleShape)
+                                .clickable(onClick = onTogglePlay),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (state.isBuffering) {
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.8.dp, modifier = Modifier.size(26.dp))
+                            } else {
+                                Icon(if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play, "Putar/Jeda", tint = Color.White, modifier = Modifier.size(30.dp))
+                            }
                         }
                     }
                     IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
@@ -1542,15 +1649,17 @@ fun FullPlayerOverlay(
                     }
                 }
 
-                Spacer(Modifier.height(18.dp))
+                Spacer(Modifier.height(16.dp))
 
-                // Baris bawah 3 tombol kapsul mirip web player
+                // Baris bawah: Radio | Unduh | Equalizer
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     PlayerPillButton(TidoIcons.Radio, "Radio", Modifier.weight(1f), onStartRadio)
-                    PlayerPillButton(TidoIcons.Queue, "Antrean", Modifier.weight(1f), onOpenQueue)
+                    PlayerPillButton(TidoIcons.Download, "Unduh", Modifier.weight(1f)) {
+                        onDownload?.invoke()
+                    }
                     if (onOpenPeq != null) {
                         PlayerPillButton(PeqIcons.Equalizer, "Equalizer", Modifier.weight(1f), onOpenPeq)
                     }
