@@ -117,6 +117,9 @@ import id.thuhri.tido.ui.theme.TidoColors
 import id.thuhri.tido.ui.theme.fauxGlassCard
 import id.thuhri.tido.util.AmbientBackdrop
 import kotlin.math.abs
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.drawscope.withTransform
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
@@ -132,54 +135,104 @@ fun formatDurationMs(ms: Long): String {
 @Composable
 fun AmbientBackdropLayer(ambient: AmbientBackdrop?, solidLite: Boolean) {
     val accent = remember(ambient) { eqAccentColor(ambient) }
-    Box(modifier = Modifier.fillMaxSize().background(Color(0xFF0A0B0F))) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .clipToBounds()
+            .background(
+                Brush.verticalGradient(
+                    listOf(Color(0xFF162044), Color(0xFF0B0F1E))
+                )
+            )
+    ) {
         if (ambient != null) {
             if (!solidLite) {
+                // .fp-amb-img: inset -20% (scale 1.40x), opacity 1.0
                 Image(
                     bitmap = ambient.bitmap.asImageBitmap(),
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Low,
-                    modifier = Modifier.fillMaxSize().alpha(0.50f)
+                    filterQuality = FilterQuality.Medium,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.40f
+                            scaleY = 1.40f
+                        }
+                )
+                // .fp-amb-glow: inset -24% * scale(1.12) (~1.66x), opacity 0.26
+                Image(
+                    bitmap = ambient.glowBitmap.asImageBitmap(),
+                    contentDescription = null,
+                    contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.Medium,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = 1.66f
+                            scaleY = 1.66f
+                            alpha = 0.26f
+                        }
+                )
+            } else {
+                // Fallback gpu-lite sesuai CSS [S7]
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            drawRect(
+                                brush = Brush.radialGradient(
+                                    0.00f to accent.copy(alpha = 0.34f * 0.92f),
+                                    0.55f to Color(0xFF0A0E18).copy(alpha = 0.08f * 0.92f),
+                                    0.78f to Color(0xFF080B14).copy(alpha = 0f),
+                                    1.00f to Color.Transparent,
+                                    center = Offset(size.width * 0.50f, size.height * 0.18f),
+                                    radius = size.maxDimension * 0.65f
+                                )
+                            )
+                        }
                 )
             }
-            Spacer(
-                modifier = Modifier.fillMaxSize().drawBehind {
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                accent.copy(alpha = if (solidLite) 0.44f else 0.36f),
-                                accent.copy(alpha = 0.08f),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.22f, size.height * 0.14f),
-                            radius = size.maxDimension * 0.65f
-                        )
-                    )
-                    drawRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(ambient.accentR, ambient.accentG, ambient.accentB, if (solidLite) 105 else 88),
-                                Color.Transparent
-                            ),
-                            center = Offset(size.width * 0.82f, size.height * 0.42f),
-                            radius = size.maxDimension * 0.58f
-                        )
-                    )
-                }
-            )
         }
-        Box(
-            modifier = Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0x14090B10),
-                        Color(0x4C0B0D14),
-                        Color(0xB8090A0F),
-                        Color(0xEE07080C)
+        // .fp-amb-scrim: linear 180deg di bawah + radial ellipse 92% 58% at 50% 34% di atas
+        Spacer(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawBehind {
+                    drawRect(
+                        brush = Brush.verticalGradient(
+                            0.00f to Color(0x330A0C14),
+                            0.48f to Color(0x4D080A12),
+                            1.00f to Color(0x9406080E)
+                        )
                     )
-                )
-            )
+                    val cx = size.width * 0.50f
+                    val cy = size.height * 0.34f
+                    val rx = (size.width * 0.92f).coerceAtLeast(1f)
+                    val ry = (size.height * 0.58f).coerceAtLeast(1f)
+                    val baseR = maxOf(size.width, size.height).coerceAtLeast(1f)
+                    val sx = rx / baseR
+                    val sy = ry / baseR
+                    withTransform({
+                        translate(left = cx, top = cy)
+                        scale(scaleX = sx, scaleY = sy, pivot = Offset.Zero)
+                    }) {
+                        drawRect(
+                            brush = Brush.radialGradient(
+                                0.00f to Color(0x0A080A12),
+                                0.62f to Color(0x3D080A12),
+                                1.00f to Color(0x8A06080E),
+                                center = Offset.Zero,
+                                radius = baseR
+                            ),
+                            topLeft = Offset(-cx / sx - 2f, -cy / sy - 2f),
+                            size = androidx.compose.ui.geometry.Size(
+                                size.width / sx + 4f,
+                                size.height / sy + 4f
+                            )
+                        )
+                    }
+                }
         )
     }
 }
@@ -1305,6 +1358,8 @@ fun FullPlayerOverlay(
     ) {
         val track = state.currentTrack ?: return@AnimatedVisibility
         val accent = remember(state.ambient) { eqAccentColor(state.ambient) }
+        val accentSoft = remember(state.ambient) { fpAccentSoftColor(state.ambient) }
+        val accentFg = remember(state.ambient) { fpAccentFgColor(state.ambient) }
         val accentDark = remember(accent) {
             Color(
                 red = (accent.red * 0.35f).coerceIn(0f, 1f),
@@ -1357,10 +1412,10 @@ fun FullPlayerOverlay(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(accent.copy(alpha = 0.85f))
+                                .background(accent)
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
-                            Text("Pemutar", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                            Text("Pemutar", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = accentFg)
                         }
                         Box(
                             modifier = Modifier
@@ -1386,7 +1441,22 @@ fun FullPlayerOverlay(
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(accent))
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .drawBehind {
+                                        drawCircle(
+                                            brush = Brush.radialGradient(
+                                                0.00f to accent.copy(alpha = 0.78f),
+                                                0.55f to accent.copy(alpha = 0.30f),
+                                                1.00f to Color.Transparent,
+                                                radius = 10.dp.toPx()
+                                            ),
+                                            radius = 10.dp.toPx()
+                                        )
+                                        drawCircle(color = accentSoft, radius = size.minDimension / 2f)
+                                    }
+                            )
                             Spacer(Modifier.width(5.dp))
                             Text(
                                 state.activeQualityBadge.ifBlank { state.selectedQuality.shortLabel }.uppercase(),
@@ -1464,20 +1534,9 @@ fun FullPlayerOverlay(
 
                 Spacer(Modifier.height(16.dp))
 
-                // Naikkan kecerahan warna palet khusus untuk efek neon glow (hue tetap sama)
-                val accentMax = maxOf(accent.red, accent.green, accent.blue)
-                val accentBoost = if (accentMax > 0.05f) (0.95f / accentMax).coerceIn(1.0f, 1.65f) else 1.0f
-                val accentGlow = if (accentMax <= 0.05f) {
-                    Color(0xFFE5E7EB)
-                } else {
-                    Color(
-                        red = (accent.red * accentBoost).coerceIn(0f, 1f),
-                        green = (accent.green * accentBoost).coerceIn(0f, 1f),
-                        blue = (accent.blue * accentBoost).coerceIn(0f, 1f),
-                        alpha = 1f
-                    )
-                }
-                val accentCore = androidx.compose.ui.graphics.lerp(accentGlow, Color.White, 0.46f)
+                // Pakai exact palet dari web_player.html (--fp-accent & --fp-accent-soft)
+                val accentGlow = accent
+                val accentCore = accentSoft
 
                 // Seekbar ramping + trail glow + thumb neon berlapis (Slider disembunyikan total pakai alpha(0f))
                 Box(
@@ -1520,7 +1579,7 @@ fun FullPlayerOverlay(
                                     )
                                     drawRoundRect(
                                         brush = Brush.horizontalGradient(
-                                            colors = listOf(accentDark, accentGlow, accentCore),
+                                            colors = listOf(accent.copy(alpha = 0.72f), accentCore),
                                             startX = 0f,
                                             endX = activeW
                                         ),
@@ -1649,9 +1708,9 @@ fun FullPlayerOverlay(
                                     brush = Brush.radialGradient(
                                         0.00f to Color.Transparent,
                                         (ringRatio - 0.04f).coerceAtLeast(0f) to Color.Transparent,
-                                        ringRatio to accentGlow.copy(alpha = 0.62f),
-                                        (ringRatio + 0.12f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.30f),
-                                        (ringRatio + 0.28f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.11f),
+                                        ringRatio to accentGlow.copy(alpha = 0.48f),
+                                        (ringRatio + 0.12f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.22f),
+                                        (ringRatio + 0.28f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.08f),
                                         1.00f to Color.Transparent,
                                         center = center,
                                         radius = outerR
@@ -1666,8 +1725,8 @@ fun FullPlayerOverlay(
                                     brush = Brush.radialGradient(
                                         0.00f to Color.Transparent,
                                         (tightRatio - 0.05f).coerceAtLeast(0f) to Color.Transparent,
-                                        tightRatio to accentCore.copy(alpha = 0.72f),
-                                        (tightRatio + 0.12f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.28f),
+                                        tightRatio to accentCore.copy(alpha = 0.56f),
+                                        (tightRatio + 0.12f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.20f),
                                         1.00f to Color.Transparent,
                                         center = center,
                                         radius = tightR
@@ -1676,16 +1735,16 @@ fun FullPlayerOverlay(
                                     center = center
                                 )
                                 // Isi tengah gelap (bukan berkabut terang)
-                                val darkFill = androidx.compose.ui.graphics.lerp(Color(0xFF0E0F14), accent, 0.10f).copy(alpha = 0.86f)
+                                val darkFill = androidx.compose.ui.graphics.lerp(Color(0xFF0E0F14), accent, 0.16f).copy(alpha = 0.80f)
                                 drawCircle(color = darkFill, radius = ringR, center = center)
                                 // Inset rim glow: cahaya aksen merambat dari pinggir dalam ring ke tengah
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         0.00f to Color.Transparent,
                                         0.42f to Color.Transparent,
-                                        0.74f to accentGlow.copy(alpha = 0.18f),
-                                        0.92f to accentGlow.copy(alpha = 0.36f),
-                                        1.00f to accentCore.copy(alpha = 0.52f),
+                                        0.74f to accentGlow.copy(alpha = 0.14f),
+                                        0.92f to accentGlow.copy(alpha = 0.28f),
+                                        1.00f to accentCore.copy(alpha = 0.40f),
                                         center = center,
                                         radius = ringR
                                     ),
@@ -1694,13 +1753,13 @@ fun FullPlayerOverlay(
                                 )
                                 // Lapisan stroke neon ring: lembut -> sedang -> inti terang
                                 drawCircle(
-                                    color = accentGlow.copy(alpha = 0.22f),
+                                    color = accentGlow.copy(alpha = 0.16f),
                                     radius = ringR,
                                     center = center,
                                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = 6.dp.toPx())
                                 )
                                 drawCircle(
-                                    color = accentGlow.copy(alpha = 0.42f),
+                                    color = accentGlow.copy(alpha = 0.32f),
                                     radius = ringR,
                                     center = center,
                                     style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx())
@@ -1709,7 +1768,7 @@ fun FullPlayerOverlay(
                                     color = accentCore,
                                     radius = ringR,
                                     center = center,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.9.dp.toPx())
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.7.dp.toPx())
                                 )
                             },
                         contentAlignment = Alignment.Center

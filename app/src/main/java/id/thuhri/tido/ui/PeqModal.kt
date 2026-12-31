@@ -148,19 +148,22 @@ object PeqIcons {
 }
 
 fun eqAccentColor(ambient: AmbientBackdrop?): Color {
-    if (ambient == null) return Color(0xFF60A5FA)
-    val r = ambient.accentR.coerceIn(0, 255)
-    val g = ambient.accentG.coerceIn(0, 255)
-    val b = ambient.accentB.coerceIn(0, 255)
-    val maxC = maxOf(r, g, b).coerceAtLeast(1)
-    val minC = minOf(r, g, b)
-    val sat = (maxC - minC) / maxC.toFloat()
-    // Jika warna dominan sudah cukup jenuh, pertahankan karakter aslinya (hanya sedikit angkat kecerahan)
-    val targetBoost = if (maxC < 150) 150f / maxC else 1.0f
-    val nr = ((r * targetBoost) * (if (sat > 0.25f) 0.92f else 0.80f) + 255f * (if (sat > 0.25f) 0.08f else 0.20f)).toInt().coerceIn(70, 255)
-    val ng = ((g * targetBoost) * (if (sat > 0.25f) 0.92f else 0.80f) + 255f * (if (sat > 0.25f) 0.08f else 0.20f)).toInt().coerceIn(70, 255)
-    val nb = ((b * targetBoost) * (if (sat > 0.25f) 0.92f else 0.80f) + 255f * (if (sat > 0.25f) 0.08f else 0.20f)).toInt().coerceIn(70, 255)
-    return Color(nr, ng, nb)
+    if (ambient == null) return Color(0xFF2563EB)
+    return Color(
+        ambient.accentR.coerceIn(0, 255),
+        ambient.accentG.coerceIn(0, 255),
+        ambient.accentB.coerceIn(0, 255)
+    )
+}
+
+fun fpAccentSoftColor(ambient: AmbientBackdrop?): Color {
+    if (ambient == null) return Color(0xFF93C5FD)
+    return Color(ambient.softArgb)
+}
+
+fun fpAccentFgColor(ambient: AmbientBackdrop?): Color {
+    if (ambient == null) return Color.White
+    return Color(ambient.fgArgb)
 }
 
 private data class AudioPathSnap(
