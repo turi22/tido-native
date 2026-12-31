@@ -1,0 +1,7 @@
+-keep class id.thuhri.tido.AAudioNative { *; }
+-keep class id.thuhri.tido.PlaybackService { *; }
+-keep class id.thuhri.tido.MainActivity { *; }
+-keep class id.thuhri.tido.YtImportActivity { *; }
+-keep class id.thuhri.tido.DiscordLoginActivity { *; }
+-keep class org.jellyfin.media3.** { *; }
+-keep class androidx.media3.decoder.** { *; }

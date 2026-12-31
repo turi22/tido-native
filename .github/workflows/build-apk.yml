@@ -1,0 +1,57 @@
+name: Build Tido Native APK
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout kode
+        uses: actions/checkout@v4
+
+      - name: Siapkan JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Pastikan Android SDK 34 tersedia
+        shell: bash
+        run: |
+          SDKMANAGER="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            set +o pipefail
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+            set -o pipefail
+            "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" "cmake;3.22.1" "ndk;26.1.10909125"
+          fi
+
+      - name: Siapkan Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+
+      - name: Decode keystore (opsional jika secret sudah diset)
+        env:
+          KEYSTORE_BASE64: ${{ secrets.tido }}
+          KEY_PASS: ${{ secrets.TIDO_KEY_PASS }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ] && [ -n "$KEY_PASS" ]; then
+            echo "$KEYSTORE_BASE64" | tr -d '\r\n[:space:]' | base64 -d > "${RUNNER_TEMP}/tido-release.jks"
+            echo "TIDO_KEYSTORE_PATH=${RUNNER_TEMP}/tido-release.jks" >> "$GITHUB_ENV"
+            echo "TIDO_KEY_PASS=${KEY_PASS}" >> "$GITHUB_ENV"
+            echo "INFO: memakai release keystore."
+          else
+            echo "INFO: secret keystore/pass belum diset, pakai debug signing sementara."
+          fi
+
+      - name: Build Release APK (R8)
+        run: gradle assembleRelease --no-daemon
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: tido-native-release
+          path: app/build/outputs/apk/release/*.apk
+          retention-days: 7
