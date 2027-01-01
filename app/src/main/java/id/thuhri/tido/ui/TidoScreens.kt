@@ -136,7 +136,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.widthIn
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import id.thuhri.tido.data.MotionCoverData
 import id.thuhri.tido.data.MotionPaletteData
 import kotlinx.coroutines.Dispatchers
