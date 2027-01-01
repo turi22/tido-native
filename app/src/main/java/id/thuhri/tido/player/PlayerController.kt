@@ -122,6 +122,15 @@ class PlayerController(
         }, ContextCompat.getMainExecutor(appCtx))
     }
 
+    fun currentPositionMs(): Long {
+        val ctrl = controller
+        return if (ctrl != null) {
+            ctrl.currentPosition.coerceAtLeast(0L)
+        } else {
+            PlaybackService.positionMs.coerceAtLeast(0L)
+        }
+    }
+
     fun setLifecycleForeground(foreground: Boolean) {
         isForeground = foreground
         updatePollLoop()

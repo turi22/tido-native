@@ -155,6 +155,9 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.unit.TextUnit
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.rememberUpdatedState
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
@@ -3114,52 +3117,88 @@ private fun buildLyricLineRenderData(line: LyricLine): LyricLineRenderData {
 }
 
 @Composable
+private fun rememberLiveLyricPosMs(
+    active: Boolean,
+    isPlaying: Boolean,
+    posProvider: () -> Long,
+    fallbackPosMs: Long
+): androidx.compose.runtime.State<Long> {
+    val state = remember { mutableLongStateOf(fallbackPosMs) }
+    val currentProvider by rememberUpdatedState(posProvider)
+    LaunchedEffect(active, isPlaying, fallbackPosMs) {
+        if (!active || !isPlaying) {
+            state.longValue = fallbackPosMs
+        }
+    }
+    LaunchedEffect(active, isPlaying) {
+        if (!active) return@LaunchedEffect
+        var anchorRaw = currentProvider()
+        var anchorFrameNs = -1L
+        state.longValue = anchorRaw
+        if (!isPlaying) return@LaunchedEffect
+        while (true) {
+            withFrameNanos { frameNs ->
+                val raw = currentProvider()
+                if (anchorFrameNs < 0L || raw != anchorRaw) {
+                    anchorRaw = raw
+                    anchorFrameNs = frameNs
+                    state.longValue = raw
+                } else {
+                    val dtMs = (frameNs - anchorFrameNs) / 1_000_000L
+                    if (dtMs in 0L..450L) {
+                        state.longValue = anchorRaw + dtMs
+                    }
+                }
+            }
+        }
+    }
+    return state
+}
+
+@Composable
 private fun rememberSmoothLyricPosMs(rawPosMs: Long): androidx.compose.runtime.State<Long> {
-    val state = remember { mutableStateOf(rawPosMs) }
-    val anchorPos = remember { mutableStateOf(rawPosMs) }
-    val anchorWallMs = remember { mutableStateOf(SystemClock.elapsedRealtime()) }
-    val lastPollWallMs = remember { mutableStateOf(SystemClock.elapsedRealtime()) }
-    val pollIntervalMs = remember { mutableStateOf(200L) }
+    val state = remember { mutableLongStateOf(rawPosMs) }
+    val currentRaw by rememberUpdatedState(rawPosMs)
+    val anchorRaw = remember { mutableLongStateOf(rawPosMs) }
     val advancing = remember { mutableStateOf(false) }
 
     LaunchedEffect(rawPosMs) {
-        val now = SystemClock.elapsedRealtime()
-        val delta = rawPosMs - anchorPos.value
-        val wallDelta = (now - lastPollWallMs.value).coerceAtLeast(1L)
+        val delta = rawPosMs - anchorRaw.longValue
+        anchorRaw.longValue = rawPosMs
         if (delta < -60L || delta > 1500L) {
             advancing.value = false
-            anchorPos.value = rawPosMs
-            anchorWallMs.value = now
-            lastPollWallMs.value = now
-            state.value = rawPosMs
+            state.longValue = rawPosMs
         } else if (delta > 0L) {
-            pollIntervalMs.value = wallDelta.coerceIn(40L, 450L)
             advancing.value = true
-            anchorPos.value = rawPosMs
-            anchorWallMs.value = now
-            lastPollWallMs.value = now
-            if (rawPosMs > state.value || (state.value - rawPosMs) > 80L) {
-                state.value = rawPosMs
+            if (rawPosMs > state.longValue || (state.longValue - rawPosMs) > 60L) {
+                state.longValue = rawPosMs
             }
-        } else {
-            lastPollWallMs.value = now
         }
     }
 
     LaunchedEffect(advancing.value) {
         if (!advancing.value) return@LaunchedEffect
+        var lastSeenRaw = anchorRaw.longValue
+        var lastChangeFrameNs = -1L
         while (advancing.value) {
-            withFrameNanos {
-                val now = SystemClock.elapsedRealtime()
-                val sincePoll = now - lastPollWallMs.value
-                val maxExtrap = (pollIntervalMs.value * 1.4f).toLong().coerceIn(100L, 500L)
-                if (sincePoll > maxExtrap + 180L) {
-                    advancing.value = false
-                    state.value = anchorPos.value
+            withFrameNanos { frameNs ->
+                val raw = currentRaw
+                if (lastChangeFrameNs < 0L || raw != lastSeenRaw) {
+                    lastSeenRaw = raw
+                    lastChangeFrameNs = frameNs
+                    val diff = raw - state.longValue
+                    if (diff < -60L || diff > 1500L || diff >= 0L) {
+                        state.longValue = raw
+                    }
                 } else {
-                    val elapsed = (now - anchorWallMs.value).coerceIn(0L, maxExtrap)
-                    val next = anchorPos.value + elapsed
-                    if (next > state.value) state.value = next
+                    val dtMs = (frameNs - lastChangeFrameNs) / 1_000_000L
+                    if (dtMs > 700L) {
+                        advancing.value = false
+                        state.longValue = raw
+                    } else if (dtMs >= 0L) {
+                        val next = raw + dtMs
+                        if (next > state.longValue) state.longValue = next
+                    }
                 }
             }
         }
@@ -3319,15 +3358,17 @@ private fun WipeLyricText(
                                             fadeEnd = tokLeft
                                         }
                                     } else {
-                                        val feather = (tokWidth * 0.22f).coerceIn(3.dp.toPx(), maxFeatherPx)
+                                        val edge = 0.08f
+                                        val p1 = (localPct * (1f + edge) - edge).coerceIn(0f, 1f)
+                                        val p2 = (localPct * (1f + edge)).coerceIn(0f, 1f)
                                         if (!isRtl) {
-                                            val edgeCenter = (tokLeft - feather) + localPct * (tokWidth + 2f * feather)
-                                            fadeStart = edgeCenter - feather
-                                            fadeEnd = edgeCenter + feather
+                                            fadeStart = tokLeft + p1 * tokWidth
+                                            fadeEnd = (tokLeft + p2 * tokWidth).coerceAtLeast(fadeStart + 0.5f)
                                         } else {
-                                            val edgeCenter = (tokRight + feather) - localPct * (tokWidth + 2f * feather)
-                                            fadeStart = edgeCenter - feather
-                                            fadeEnd = edgeCenter + feather
+                                            val r1 = (1f - p2).coerceIn(0f, 1f)
+                                            val r2 = (1f - p1).coerceIn(0f, 1f)
+                                            fadeStart = tokLeft + r1 * tokWidth
+                                            fadeEnd = (tokLeft + r2 * tokWidth).coerceAtLeast(fadeStart + 0.5f)
                                         }
                                         foundCut = true
                                     }
@@ -3414,6 +3455,32 @@ private fun LyricLineRowText(
     )
 }
 
+private val LyricsRefreshIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "LyricsRefresh",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            fill = null,
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2.0f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(21f, 12f)
+            arcToRelative(9f, 9f, 0f, true, true, -9f, -9f)
+            curveToRelative(2.52f, 0f, 4.93f, 1f, 6.74f, 2.74f)
+            lineTo(21f, 8f)
+            moveTo(21f, 3f)
+            verticalLineTo(8f)
+            horizontalLineTo(16f)
+        }
+    }.build()
+}
+
 @Composable
 fun LyricsOverlay(
     visible: Boolean,
@@ -3425,6 +3492,8 @@ fun LyricsOverlay(
     preferredSource: String = "",
     offsetSec: Double = 0.0,
     positionProvider: () -> Long,
+    isPlaying: Boolean = true,
+    fallbackPosMs: Long = 0L,
     onSelectSource: (String) -> Unit = {},
     onOffsetChange: (Double) -> Unit = {},
     onReload: () -> Unit,
@@ -3456,15 +3525,22 @@ fun LyricsOverlay(
         val isEmpty = !loading && lines.isEmpty() && lyrics?.plain.isNullOrBlank()
         val isRtl = lyrics?.rtl == true
         val offsetMs = kotlin.math.round(offsetSec * 1000.0).toLong()
-        val rawAdjPosMs = (positionProvider() + offsetMs).coerceAtLeast(0L)
-        val smoothAdjPos = rememberSmoothLyricPosMs(rawAdjPosMs)
+        val liveRawPos = rememberLiveLyricPosMs(
+            active = visible && hasSynced,
+            isPlaying = isPlaying,
+            posProvider = positionProvider,
+            fallbackPosMs = fallbackPosMs
+        )
 
-        val activeIdx = remember(lines, rawAdjPosMs) {
-            var found = -1
-            for (i in lines.indices) {
-                if (rawAdjPosMs >= lines[i].startMs - 80L) found = i else break
+        val activeIdx by remember(lines, offsetMs) {
+            derivedStateOf {
+                val adj = (liveRawPos.value + offsetMs).coerceAtLeast(0L)
+                var found = -1
+                for (i in lines.indices) {
+                    if (adj >= lines[i].startMs - 80L) found = i else break
+                }
+                found
             }
-            found
         }
         LaunchedEffect(activeIdx) {
             if (activeIdx in lines.indices && SystemClock.elapsedRealtime() >= userScrollUntilMs) {
@@ -3587,7 +3663,7 @@ fun LyricsOverlay(
                             contentAlignment = Alignment.Center
                         ) {
                             Icon(
-                                TidoIcons.Refresh,
+                                LyricsRefreshIcon,
                                 contentDescription = "Muat ulang lirik",
                                 tint = Color.White.copy(alpha = if (loading) 0.45f else 1f),
                                 modifier = Modifier.size(16.dp)
@@ -3656,7 +3732,34 @@ fun LyricsOverlay(
                     }
                 }
 
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                        .drawWithContent {
+                            drawContent()
+                            val h = size.height
+                            if (h <= 4f) return@drawWithContent
+                            val topFadePx = 56.dp.toPx().coerceAtMost(h * 0.22f)
+                            val botFadePx = 76.dp.toPx().coerceAtMost(h * 0.22f)
+                            val ts = (topFadePx / h).coerceIn(0.02f, 0.25f)
+                            val bs = (1f - botFadePx / h).coerceIn(0.75f, 0.98f)
+                            drawRect(
+                                brush = Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    (ts * 0.35f) to Color.Black.copy(alpha = 0.25f),
+                                    (ts * 0.70f) to Color.Black.copy(alpha = 0.72f),
+                                    ts to Color.Black,
+                                    bs to Color.Black,
+                                    (bs + (1f - bs) * 0.30f) to Color.Black.copy(alpha = 0.72f),
+                                    (bs + (1f - bs) * 0.65f) to Color.Black.copy(alpha = 0.25f),
+                                    1f to Color.Transparent
+                                ),
+                                blendMode = BlendMode.DstIn
+                            )
+                        }
+                ) {
                     when {
                         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                             Column(
@@ -3682,7 +3785,7 @@ fun LyricsOverlay(
                                 LazyColumn(
                                     state = listState,
                                     modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 300.dp),
+                                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 42.dp, bottom = 300.dp),
                                     verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     itemsIndexed(lines, key = { i, l -> "ly_${i}_${l.startMs}" }) { i, line ->
@@ -3693,7 +3796,7 @@ fun LyricsOverlay(
                                             line = line,
                                             isCur = isCur,
                                             isPast = isPast,
-                                            posProvider = { smoothAdjPos.value },
+                                            posProvider = { (liveRawPos.value + offsetMs).coerceAtLeast(0L) },
                                             isRtl = isRtl,
                                             dist = dist,
                                             onClick = {
@@ -3753,20 +3856,6 @@ fun LyricsOverlay(
                             }
                         }
                     }
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(28.dp)
-                            .align(Alignment.TopCenter)
-                            .background(Brush.verticalGradient(listOf(Color(0x8A080B14), Color.Transparent)))
-                    )
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .align(Alignment.BottomCenter)
-                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x9E080B14))))
-                    )
                 }
             }
 

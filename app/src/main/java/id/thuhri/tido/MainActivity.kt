@@ -870,7 +870,9 @@ private fun TidoAppRoot(
             loading = lyricsLoading,
             preferredSource = lyricsPrefSource,
             offsetSec = lyricsOffsetSec,
-            positionProvider = { player.positionMsState.longValue },
+            positionProvider = { player.currentPositionMs() },
+            isPlaying = pState.isPlaying,
+            fallbackPosMs = player.positionMsState.longValue,
             onSelectSource = { chosen ->
                 val tr = pState.currentTrack ?: return@LyricsOverlay
                 val clean = chosen.trim().lowercase()
