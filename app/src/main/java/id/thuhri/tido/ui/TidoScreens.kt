@@ -149,6 +149,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.text.TextLayoutResult
+import id.thuhri.tido.data.LyricLine
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
