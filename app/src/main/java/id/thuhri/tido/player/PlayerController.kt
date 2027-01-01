@@ -46,6 +46,7 @@ data class PlayerUiState(
     val activeQualityDetail: String = "",
     val shuffle: Boolean = false,
     val repeatMode: RepeatMode = RepeatMode.OFF,
+    val radioActive: Boolean = false,
     val isLiked: Boolean = false,
     val ambient: AmbientBackdrop? = null,
     val errorMessage: String? = null
@@ -177,10 +178,15 @@ class PlayerController(
         if (tracks.isEmpty()) return
         val idx = startIndex.coerceIn(0, tracks.lastIndex)
         val track = tracks[idx]
+        val keepShuffle = _state.value.shuffle
+        queueBoundaryIdx = 0
+        shuffleHistory.clear()
+        shuffleRemaining = if (keepShuffle) buildShuffledRange(0, tracks.size, idx) else mutableListOf()
         _state.update {
             it.copy(
                 queue = tracks,
                 currentIndex = idx,
+                radioActive = false,
                 errorMessage = null
             )
         }
@@ -190,8 +196,18 @@ class PlayerController(
     }
 
     fun playAtQueueIndex(index: Int) {
-        val q = _state.value.queue
+        playAtQueueIndexInternal(index, recordHistory = true)
+    }
+
+    private fun playAtQueueIndexInternal(index: Int, recordHistory: Boolean) {
+        val s = _state.value
+        val q = s.queue
         if (index !in q.indices) return
+        if (recordHistory && s.currentIndex in q.indices && s.currentIndex != index) {
+            shuffleHistory.add(s.currentIndex)
+            if (shuffleHistory.size > 50) shuffleHistory.removeAt(0)
+            shuffleRemaining.remove(index)
+        }
         val track = q[index]
         _state.update { it.copy(currentIndex = index, errorMessage = null) }
         lastRetryTrackId = ""
@@ -199,12 +215,29 @@ class PlayerController(
         loadAndPlayTrack(track, forceRefresh = false, startPosMs = 0L)
     }
 
-    fun appendQueue(tracks: List<TrackItem>) {
+    fun appendQueue(tracks: List<TrackItem>, fromRadio: Boolean = false) {
         if (tracks.isEmpty()) return
+        var prevSize = 0
+        var newSize = 0
+        var isShuffle = false
+        var curIdx = -1
         _state.update { s ->
+            prevSize = s.queue.size
             val existing = s.queue.map { it.id }.toSet()
             val added = tracks.filter { it.id !in existing }
-            s.copy(queue = s.queue + added)
+            newSize = prevSize + added.size
+            isShuffle = s.shuffle
+            curIdx = s.currentIndex
+            s.copy(
+                queue = s.queue + added,
+                radioActive = if (fromRadio) true else s.radioActive,
+                repeatMode = if (fromRadio) RepeatMode.RADIO else s.repeatMode
+            )
+        }
+        if (isShuffle && newSize > prevSize) {
+            pruneShufflePool(newSize, curIdx)
+            val fresh = (prevSize until newSize).filter { it != curIdx }.shuffled()
+            shuffleRemaining.addAll(fresh)
         }
     }
 
@@ -223,26 +256,77 @@ class PlayerController(
         controller?.seekTo(safe)
     }
 
+    private var queueBoundaryIdx: Int = 0
+    private var shuffleRemaining: MutableList<Int> = mutableListOf()
+    private var shuffleHistory: MutableList<Int> = mutableListOf()
+
+    private fun normalizeBoundary(queueSize: Int): Int {
+        if (queueSize <= 0) return 0
+        return queueBoundaryIdx.coerceIn(0, queueSize - 1)
+    }
+
+    private fun buildShuffledRange(startIdx: Int, endLen: Int, excludeIdx: Int): MutableList<Int> {
+        val out = mutableListOf<Int>()
+        val lo = startIdx.coerceIn(0, endLen)
+        for (i in lo until endLen) {
+            if (i != excludeIdx) out.add(i)
+        }
+        out.shuffle()
+        return out
+    }
+
+    private fun pruneShufflePool(queueSize: Int, currentIdx: Int) {
+        val b = normalizeBoundary(queueSize)
+        val seen = HashSet<Int>()
+        val cleaned = mutableListOf<Int>()
+        for (idx in shuffleRemaining) {
+            if (idx in b until queueSize && idx != currentIdx && seen.add(idx)) {
+                cleaned.add(idx)
+            }
+        }
+        shuffleRemaining = cleaned
+        shuffleHistory = shuffleHistory.filter { it in b until queueSize }.toMutableList()
+    }
+
     fun toggleShuffle() {
-        _state.update { it.copy(shuffle = !it.shuffle) }
+        val s = _state.value
+        val nextShuffle = !s.shuffle
+        if (nextShuffle) {
+            val b = normalizeBoundary(s.queue.size)
+            shuffleHistory.clear()
+            shuffleRemaining = buildShuffledRange(b, s.queue.size, s.currentIndex)
+        } else {
+            shuffleRemaining.clear()
+            shuffleHistory.clear()
+        }
+        _state.update { it.copy(shuffle = nextShuffle) }
     }
 
     private var radioJob: kotlinx.coroutines.Job? = null
 
     fun setRepeatMode(mode: RepeatMode) {
-        _state.update { it.copy(repeatMode = mode) }
+        _state.update {
+            it.copy(
+                repeatMode = mode,
+                radioActive = if (mode == RepeatMode.RADIO) it.radioActive else false
+            )
+        }
     }
 
     fun cycleRepeat(): RepeatMode {
         var nextMode = RepeatMode.OFF
         _state.update {
-            nextMode = when (it.repeatMode) {
-                RepeatMode.OFF -> RepeatMode.ALL
-                RepeatMode.ALL -> RepeatMode.ONE
-                RepeatMode.ONE -> RepeatMode.RADIO
-                RepeatMode.RADIO -> RepeatMode.OFF
+            nextMode = if (it.radioActive) {
+                RepeatMode.ALL
+            } else {
+                when (it.repeatMode) {
+                    RepeatMode.OFF -> RepeatMode.ALL
+                    RepeatMode.ALL -> RepeatMode.ONE
+                    RepeatMode.ONE -> RepeatMode.RADIO
+                    RepeatMode.RADIO -> RepeatMode.OFF
+                }
             }
-            it.copy(repeatMode = nextMode)
+            it.copy(repeatMode = nextMode, radioActive = false)
         }
         return nextMode
     }
@@ -250,27 +334,66 @@ class PlayerController(
     private fun loadMoreRadioAndPlay(seedId: String) {
         if (radioJob?.isActive == true) return
         radioJob = scope.launch {
-            when (val r = api.fetchRadio(seedId)) {
-                is ApiResult.Success -> {
-                    var targetIdx = -1
-                    _state.update { cur ->
-                        val existing = cur.queue.map { it.id }.toSet()
-                        val added = r.data.filter { it.id !in existing }
-                        if (added.isNotEmpty()) {
-                            targetIdx = cur.queue.size
-                            cur.copy(queue = cur.queue + added)
-                        } else {
-                            cur
+            val snap = _state.value
+            val seeds = mutableListOf<String>()
+            seeds.add(seedId)
+            snap.currentTrack?.id?.let { if (it !in seeds) seeds.add(it) }
+            val b = normalizeBoundary(snap.queue.size)
+            if (snap.queue.size - b > 2) {
+                snap.queue.getOrNull(b + (snap.queue.size - b) / 2)?.id?.let {
+                    if (it !in seeds) seeds.add(it)
+                }
+            }
+            val existing = snap.queue.map { it.id }.toMutableSet()
+            var lastError: String? = null
+            val toAdd = mutableListOf<TrackItem>()
+            for (sId in seeds) {
+                when (val r = api.fetchRadio(sId)) {
+                    is ApiResult.Success -> {
+                        for (item in r.data) {
+                            if (existing.add(item.id)) toAdd.add(item)
                         }
+                        if (toAdd.isNotEmpty()) break
                     }
-                    if (targetIdx >= 0) {
-                        playAtQueueIndex(targetIdx)
+                    is ApiResult.Unauthorized -> {
+                        onUnauthorized()
+                        return@launch
+                    }
+                    is ApiResult.Error -> lastError = r.message
+                }
+            }
+            if (toAdd.isNotEmpty()) {
+                var appendAt = -1
+                var newSize = 0
+                var isShuffle = false
+                _state.update { cur ->
+                    val curExisting = cur.queue.map { it.id }.toSet()
+                    val fresh = toAdd.filter { it.id !in curExisting }
+                    if (fresh.isNotEmpty()) {
+                        appendAt = cur.queue.size
+                        newSize = appendAt + fresh.size
+                        isShuffle = cur.shuffle
+                        cur.copy(queue = cur.queue + fresh, radioActive = true)
+                    } else {
+                        cur
                     }
                 }
-                is ApiResult.Unauthorized -> onUnauthorized()
-                is ApiResult.Error -> {
-                    _state.update { it.copy(errorMessage = r.message) }
+                if (appendAt >= 0) {
+                    queueBoundaryIdx = appendAt
+                    shuffleHistory.clear()
+                    var nextIdx = appendAt
+                    if (isShuffle) {
+                        shuffleRemaining = buildShuffledRange(appendAt, newSize, -1)
+                        if (shuffleRemaining.isNotEmpty()) {
+                            nextIdx = shuffleRemaining.removeAt(0)
+                        }
+                    } else {
+                        shuffleRemaining.clear()
+                    }
+                    playAtQueueIndexInternal(nextIdx, recordHistory = false)
                 }
+            } else if (lastError != null) {
+                _state.update { it.copy(errorMessage = lastError) }
             }
         }
     }
@@ -283,21 +406,56 @@ class PlayerController(
             controller?.play()
             return
         }
-        val nextIdx = when {
-            s.shuffle && s.queue.size > 1 -> {
-                val pool = s.queue.indices.filter { it != s.currentIndex }
-                pool.random()
+        val b = normalizeBoundary(s.queue.size)
+        val isRadio = s.radioActive || s.repeatMode == RepeatMode.RADIO
+        if (s.shuffle && s.queue.size > 1) {
+            pruneShufflePool(s.queue.size, s.currentIndex)
+            if (shuffleRemaining.isNotEmpty()) {
+                val picked = shuffleRemaining.removeAt(0)
+                if (s.currentIndex in s.queue.indices) {
+                    shuffleHistory.add(s.currentIndex)
+                    if (shuffleHistory.size > 50) shuffleHistory.removeAt(0)
+                }
+                playAtQueueIndexInternal(picked, recordHistory = false)
+                return
             }
-            s.currentIndex + 1 < s.queue.size -> s.currentIndex + 1
-            s.repeatMode == RepeatMode.ALL || !autoAdvance -> 0
-            s.repeatMode == RepeatMode.RADIO -> {
-                val seed = s.currentTrack?.id
+            if (isRadio) {
+                val seed = s.queue.lastOrNull()?.id ?: s.currentTrack?.id
                 if (seed != null) loadMoreRadioAndPlay(seed)
                 return
             }
+            if (s.repeatMode == RepeatMode.ALL || !autoAdvance) {
+                val pool = buildShuffledRange(b, s.queue.size, s.currentIndex)
+                if (pool.isNotEmpty()) {
+                    val picked = pool.removeAt(0)
+                    shuffleRemaining = pool
+                    if (s.currentIndex in s.queue.indices) {
+                        shuffleHistory.add(s.currentIndex)
+                        if (shuffleHistory.size > 50) shuffleHistory.removeAt(0)
+                    }
+                    playAtQueueIndexInternal(picked, recordHistory = false)
+                } else if (s.queue.size > 1) {
+                    playAtQueueIndexInternal((s.currentIndex + 1) % s.queue.size, recordHistory = false)
+                }
+                return
+            }
+            return
+        }
+        val nextIdx = when {
+            s.currentIndex + 1 < s.queue.size -> s.currentIndex + 1
+            isRadio -> {
+                val seed = s.queue.lastOrNull()?.id ?: s.currentTrack?.id
+                if (seed != null) loadMoreRadioAndPlay(seed)
+                return
+            }
+            s.repeatMode == RepeatMode.ALL || !autoAdvance -> b.coerceIn(0, s.queue.lastIndex)
             else -> return
         }
-        playAtQueueIndex(nextIdx)
+        if (s.currentIndex in s.queue.indices) {
+            shuffleHistory.add(s.currentIndex)
+            if (shuffleHistory.size > 50) shuffleHistory.removeAt(0)
+        }
+        playAtQueueIndexInternal(nextIdx, recordHistory = false)
     }
 
     fun playPrevious() {
@@ -307,8 +465,22 @@ class PlayerController(
             seekToMs(0L)
             return
         }
+        if (s.shuffle && shuffleHistory.isNotEmpty()) {
+            val prevFromHist = shuffleHistory.removeAt(shuffleHistory.lastIndex)
+            if (prevFromHist in s.queue.indices) {
+                val b = normalizeBoundary(s.queue.size)
+                if (s.currentIndex in b until s.queue.size &&
+                    s.currentIndex != prevFromHist &&
+                    !shuffleRemaining.contains(s.currentIndex)
+                ) {
+                    shuffleRemaining.add(0, s.currentIndex)
+                }
+                playAtQueueIndexInternal(prevFromHist, recordHistory = false)
+                return
+            }
+        }
         val prevIdx = if (s.currentIndex - 1 >= 0) s.currentIndex - 1 else s.queue.lastIndex
-        playAtQueueIndex(prevIdx)
+        playAtQueueIndexInternal(prevIdx, recordHistory = false)
     }
 
     fun clearError() {

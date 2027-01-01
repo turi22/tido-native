@@ -122,7 +122,7 @@ fun VinylCoverStack(
                         }
 
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.16f),
+                            color = Color.White.copy(alpha = 0.09f),
                             radius = outerR - 0.5.dp.toPx(),
                             center = center,
                             style = Stroke(width = 1.dp.toPx())
@@ -142,14 +142,14 @@ fun VinylCoverStack(
                     .clip(cardShape)
                     .background(
                         Brush.linearGradient(
-                            0.00f to Color.White.copy(alpha = 0.10f),
-                            0.55f to Color.White.copy(alpha = 0.035f),
-                            1.00f to Color.Black.copy(alpha = 0.22f)
+                            0.00f to Color.Black.copy(alpha = 0.28f),
+                            0.55f to Color.Black.copy(alpha = 0.38f),
+                            1.00f to Color.Black.copy(alpha = 0.50f)
                         )
                     )
                     .border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = 0.16f),
+                        width = 0.8.dp,
+                        color = Color.White.copy(alpha = 0.07f),
                         shape = cardShape
                     )
             )
@@ -164,17 +164,17 @@ fun VinylCoverStack(
                         rotationZ = -5.5f
                     }
                     .clip(cardShape)
-                    .background(accentColor.copy(alpha = 0.055f))
+                    .background(accentColor.copy(alpha = 0.025f))
                     .background(
                         Brush.linearGradient(
-                            0.00f to Color.White.copy(alpha = 0.14f),
-                            0.42f to accentColor.copy(alpha = 0.07f),
-                            1.00f to Color.Black.copy(alpha = 0.12f)
+                            0.00f to Color.Black.copy(alpha = 0.22f),
+                            0.45f to Color.Black.copy(alpha = 0.32f),
+                            1.00f to Color.Black.copy(alpha = 0.44f)
                         )
                     )
                     .border(
-                        width = 1.dp,
-                        color = Color.White.copy(alpha = 0.24f),
+                        width = 0.8.dp,
+                        color = Color.White.copy(alpha = 0.095f),
                         shape = cardShape
                     )
             )
@@ -193,17 +193,17 @@ fun VinylCoverStack(
                     .clip(cardShape)
                     .background(
                         Brush.linearGradient(
-                            0.0f to Color.White.copy(alpha = 0.20f),
-                            0.5f to Color(0x66141418),
-                            1.0f to Color(0x880B0B0E)
+                            0.0f to Color(0x991C222E),
+                            0.5f to Color(0xB310151E),
+                            1.0f to Color(0xCC0A0D12)
                         )
                     )
                     .border(
-                        width = 1.2.dp,
+                        width = 1.dp,
                         brush = Brush.linearGradient(
-                            0.0f to Color.White.copy(alpha = 0.42f),
-                            0.5f to Color.White.copy(alpha = 0.22f),
-                            1.0f to Color.White.copy(alpha = 0.14f)
+                            0.0f to Color.White.copy(alpha = 0.20f),
+                            0.5f to Color.White.copy(alpha = 0.10f),
+                            1.0f to Color.White.copy(alpha = 0.07f)
                         ),
                         shape = cardShape
                     )

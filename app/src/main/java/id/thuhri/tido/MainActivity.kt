@@ -702,13 +702,30 @@ private fun TidoAppRoot(
             onNext = { player.playNext() },
             onPrev = { player.playPrevious() },
             onSeek = { player.seekToMs(it) },
-            onToggleShuffle = { player.toggleShuffle() },
+            onToggleShuffle = {
+                val radioOn = pState.radioActive || pState.repeatMode == id.thuhri.tido.player.RepeatMode.RADIO
+                val willBeOn = !pState.shuffle
+                player.toggleShuffle()
+                onToast(
+                    when {
+                        willBeOn && radioOn -> "Acak aktif di bawah batas (Radio muat ulang di akhir)"
+                        willBeOn -> "Acak aktif di bawah garis batas"
+                        else -> "Acak mati"
+                    }
+                )
+            },
             onCycleRepeat = {
-                val msg = when (player.cycleRepeat()) {
-                    id.thuhri.tido.player.RepeatMode.OFF -> "Loop mati (berhenti di akhir)"
-                    id.thuhri.tido.player.RepeatMode.ALL -> "Loop: Ulangi semua lagu"
-                    id.thuhri.tido.player.RepeatMode.ONE -> "Loop: Ulangi 1 lagu"
-                    id.thuhri.tido.player.RepeatMode.RADIO -> "Putar semua • Autoplay Radio aktif"
+                val wasRadio = pState.radioActive
+                val nextMode = player.cycleRepeat()
+                val msg = if (wasRadio) {
+                    "Radio dimatikan • Loop: Ulangi semua (batas terkunci)"
+                } else {
+                    when (nextMode) {
+                        id.thuhri.tido.player.RepeatMode.OFF -> "Loop mati (berhenti di akhir)"
+                        id.thuhri.tido.player.RepeatMode.ALL -> "Loop: Ulangi semua lagu di bawah batas"
+                        id.thuhri.tido.player.RepeatMode.ONE -> "Loop: Ulangi 1 lagu"
+                        id.thuhri.tido.player.RepeatMode.RADIO -> "Putar semua • Autoplay Radio aktif"
+                    }
                 }
                 onToast(msg)
             },
@@ -722,8 +739,7 @@ private fun TidoAppRoot(
                         when (val r = api.fetchRadio(tid)) {
                             is ApiResult.Success -> {
                                 if (r.data.isNotEmpty()) {
-                                    player.appendQueue(r.data)
-                                    player.setRepeatMode(id.thuhri.tido.player.RepeatMode.RADIO)
+                                    player.appendQueue(r.data, fromRadio = true)
                                     onToast("Ditambahkan ${r.data.size} lagu radio • Autoplay aktif")
                                 }
                             }

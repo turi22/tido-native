@@ -1,5 +1,7 @@
 package id.thuhri.tido.ui.theme
 
+import androidx.compose.ui.text.font.FontFamily
+
 import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
@@ -95,6 +97,24 @@ private val TidoDarkScheme = darkColorScheme(
     onSurfaceVariant = TidoColors.TextMuted
 )
 
+private fun Typography.withFontFamily(family: FontFamily): Typography = Typography(
+    displayLarge = displayLarge.copy(fontFamily = family),
+    displayMedium = displayMedium.copy(fontFamily = family),
+    displaySmall = displaySmall.copy(fontFamily = family),
+    headlineLarge = headlineLarge.copy(fontFamily = family),
+    headlineMedium = headlineMedium.copy(fontFamily = family),
+    headlineSmall = headlineSmall.copy(fontFamily = family),
+    titleLarge = titleLarge.copy(fontFamily = family),
+    titleMedium = titleMedium.copy(fontFamily = family),
+    titleSmall = titleSmall.copy(fontFamily = family),
+    bodyLarge = bodyLarge.copy(fontFamily = family),
+    bodyMedium = bodyMedium.copy(fontFamily = family),
+    bodySmall = bodySmall.copy(fontFamily = family),
+    labelLarge = labelLarge.copy(fontFamily = family),
+    labelMedium = labelMedium.copy(fontFamily = family),
+    labelSmall = labelSmall.copy(fontFamily = family)
+)
+
 private val TidoTypography = Typography(
     titleLarge = TextStyle(
         fontSize = 20.sp,
@@ -123,7 +143,7 @@ private val TidoTypography = Typography(
         fontWeight = FontWeight.Normal,
         color = TidoColors.TextMuted
     )
-)
+).withFontFamily(FontFamily.SansSerif)
 
 @Composable
 fun TidoTheme(

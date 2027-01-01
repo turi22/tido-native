@@ -1425,8 +1425,8 @@ fun FullPlayerOverlay(
                         modifier = Modifier
                             .size(38.dp)
                             .clip(CircleShape)
-                            .background(Color(0x28FFFFFF))
-                            .border(0.8.dp, Color(0x24FFFFFF), CircleShape)
+                            .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
+                            .border(1.dp, Color(0x24FFFFFF), CircleShape)
                             .clickable(onClick = onCollapse),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1436,8 +1436,8 @@ fun FullPlayerOverlay(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x33000000))
-                            .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(999.dp))
+                            .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
+                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
                             .padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1475,10 +1475,10 @@ fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(accent.copy(alpha = 0.22f))
-                            .border(0.8.dp, accent.copy(alpha = 0.44f), RoundedCornerShape(999.dp))
+                            .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
+                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
                             .clickable(onClick = onOpenQuality)
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
+                            .padding(start = 9.dp, end = 11.dp, top = 4.dp, bottom = 4.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
@@ -1510,10 +1510,10 @@ fun FullPlayerOverlay(
                                 if (state.activeQualityDetail.isNotBlank()) {
                                     Text(
                                         state.activeQualityDetail,
-                                        fontSize = 8.sp,
+                                        fontSize = 9.sp,
                                         fontWeight = FontWeight.Medium,
-                                        color = accentSoft.copy(alpha = 0.85f),
-                                        lineHeight = 10.sp,
+                                        color = accentSoft.copy(alpha = 0.88f),
+                                        lineHeight = 11.sp,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1571,37 +1571,30 @@ fun FullPlayerOverlay(
                     Row(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x28FFFFFF))
-                            .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(999.dp))
-                            .padding(horizontal = 4.dp, vertical = 2.dp),
+                            .background(Color(0x16FFFFFF))
+                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = onToggleLike, modifier = Modifier.size(36.dp)) {
+                        IconButton(onClick = onToggleLike, modifier = Modifier.size(34.dp)) {
                             Icon(
                                 if (state.isLiked) TidoIcons.HeartFilled else TidoIcons.HeartOutline,
                                 "Suka",
-                                tint = if (state.isLiked) Color(0xFFF43F5E) else Color.White,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        val isViz = stripMode == "viz"
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .background(if (isViz) accent.copy(alpha = 0.24f) else Color.Transparent)
-                                .clickable { setStripMode(if (isViz) "lyrics" else "viz") },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                if (isViz) TidoIcons.Lyrics else VisualizerBarsIcon,
-                                if (isViz) "Tampilkan lirik" else "Tampilkan visualisasi",
-                                tint = if (isViz) accentSoft else Color.White,
+                                tint = if (state.isLiked) Color(0xFFF43F5E) else Color(0xEBFFFFFF),
                                 modifier = Modifier.size(19.dp)
                             )
                         }
-                        IconButton(onClick = { showMoreModal = true }, modifier = Modifier.size(36.dp)) {
-                            Icon(MoreHorizIcon, "Opsi pemutar", tint = Color.White, modifier = Modifier.size(19.dp))
+                        IconButton(onClick = onOpenLyrics, modifier = Modifier.size(34.dp)) {
+                            Icon(
+                                FullLyricsNoteIcon,
+                                "Lirik Penuh",
+                                tint = Color(0xEBFFFFFF),
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(onClick = { showMoreModal = true }, modifier = Modifier.size(34.dp)) {
+                            Icon(MoreHorizIcon, "Opsi pemutar", tint = Color(0xEBFFFFFF), modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -1736,18 +1729,18 @@ fun FullPlayerOverlay(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
-                        modifier = Modifier.size(width = 48.dp, height = 54.dp),
+                        modifier = Modifier.size(width = 48.dp, height = 52.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         if (state.shuffle) {
                             Spacer(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(40.dp)
                                     .drawBehind {
                                         drawCircle(
                                             brush = Brush.radialGradient(
-                                                0.00f to accentGlow.copy(alpha = 0.34f),
-                                                0.55f to accentGlow.copy(alpha = 0.12f),
+                                                0.00f to accentGlow.copy(alpha = 0.18f),
+                                                0.55f to accentGlow.copy(alpha = 0.06f),
                                                 1.00f to Color.Transparent
                                             ),
                                             radius = size.minDimension / 2f
@@ -1759,8 +1752,8 @@ fun FullPlayerOverlay(
                             Icon(
                                 TidoIcons.Shuffle,
                                 "Acak",
-                                tint = if (state.shuffle) accentCore else TidoColors.TextDim,
-                                modifier = Modifier.size(21.dp)
+                                tint = if (state.shuffle) accentCore else Color(0x9ECBD5E1),
+                                modifier = Modifier.size(20.dp)
                             )
                         }
                         if (state.shuffle) {
@@ -1768,43 +1761,39 @@ fun FullPlayerOverlay(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(bottom = 2.dp)
-                                    .size(5.dp)
+                                    .size(4.5.dp)
                                     .drawBehind {
                                         drawCircle(
                                             brush = Brush.radialGradient(
-                                                0.00f to accentGlow.copy(alpha = 0.80f),
-                                                0.42f to accentGlow.copy(alpha = 0.32f),
+                                                0.00f to accentGlow.copy(alpha = 0.72f),
+                                                0.45f to accentGlow.copy(alpha = 0.25f),
                                                 1.00f to Color.Transparent,
-                                                radius = 12.dp.toPx()
+                                                radius = 10.dp.toPx()
                                             ),
-                                            radius = 12.dp.toPx()
+                                            radius = 10.dp.toPx()
                                         )
-                                        drawCircle(
-                                            color = accentCore,
-                                            radius = 2.4.dp.toPx()
-                                        )
+                                        drawCircle(color = accentCore, radius = 2.2.dp.toPx())
                                     }
                             )
                         }
                     }
-                    IconButton(onClick = onPrev, modifier = Modifier.size(48.dp)) {
-                        Icon(TidoIcons.SkipPrev, "Sebelumnya", tint = Color.White, modifier = Modifier.size(30.dp))
+                    IconButton(onClick = onPrev, modifier = Modifier.size(46.dp)) {
+                        Icon(TidoIcons.SkipPrev, "Sebelumnya", tint = Color(0xF0F1F5F9), modifier = Modifier.size(24.dp))
                     }
                     Box(
                         modifier = Modifier
-                            .size(86.dp)
+                            .size(78.dp)
                             .drawBehind {
-                                val ringR = 33.dp.toPx()
-                                // Outer bloom lebar & halus mulai tepat dari garis ring
-                                val outerR = ringR + 28.dp.toPx()
+                                val ringR = 32.dp.toPx()
+                                val outerR = ringR + 18.dp.toPx()
                                 val ringRatio = (ringR / outerR).coerceIn(0.1f, 0.9f)
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         0.00f to Color.Transparent,
-                                        (ringRatio - 0.04f).coerceAtLeast(0f) to Color.Transparent,
-                                        ringRatio to accentGlow.copy(alpha = 0.48f),
-                                        (ringRatio + 0.12f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.22f),
-                                        (ringRatio + 0.28f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.08f),
+                                        (ringRatio - 0.02f).coerceAtLeast(0f) to Color.Transparent,
+                                        ringRatio to accentGlow.copy(alpha = 0.26f),
+                                        (ringRatio + 0.16f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.10f),
+                                        (ringRatio + 0.34f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.03f),
                                         1.00f to Color.Transparent,
                                         center = center,
                                         radius = outerR
@@ -1812,15 +1801,14 @@ fun FullPlayerOverlay(
                                     radius = outerR,
                                     center = center
                                 )
-                                // Halo neon rapat menempel di ring
-                                val tightR = ringR + 10.dp.toPx()
+                                val tightR = ringR + 6.dp.toPx()
                                 val tightRatio = (ringR / tightR).coerceIn(0.1f, 0.9f)
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         0.00f to Color.Transparent,
-                                        (tightRatio - 0.05f).coerceAtLeast(0f) to Color.Transparent,
-                                        tightRatio to accentCore.copy(alpha = 0.56f),
-                                        (tightRatio + 0.12f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.20f),
+                                        (tightRatio - 0.03f).coerceAtLeast(0f) to Color.Transparent,
+                                        tightRatio to accentCore.copy(alpha = 0.30f),
+                                        (tightRatio + 0.20f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.10f),
                                         1.00f to Color.Transparent,
                                         center = center,
                                         radius = tightR
@@ -1828,76 +1816,76 @@ fun FullPlayerOverlay(
                                     radius = tightR,
                                     center = center
                                 )
-                                // Isi tengah gelap (bukan berkabut terang)
-                                val darkFill = androidx.compose.ui.graphics.lerp(Color(0xFF0E0F14), accent, 0.16f).copy(alpha = 0.80f)
-                                drawCircle(color = darkFill, radius = ringR, center = center)
-                                // Inset rim glow: cahaya aksen merambat dari pinggir dalam ring ke tengah
+                                val fillCenter = Offset(center.x, center.y + ringR * 0.44f)
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        0.00f to accent.copy(alpha = 0.24f),
+                                        0.58f to Color(0x8A1A1E28),
+                                        1.00f to Color(0xA30F121A),
+                                        center = fillCenter,
+                                        radius = ringR * 1.45f
+                                    ),
+                                    radius = ringR,
+                                    center = center
+                                )
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         0.00f to Color.Transparent,
-                                        0.42f to Color.Transparent,
-                                        0.74f to accentGlow.copy(alpha = 0.14f),
-                                        0.92f to accentGlow.copy(alpha = 0.28f),
-                                        1.00f to accentCore.copy(alpha = 0.40f),
+                                        0.72f to Color.Transparent,
+                                        1.00f to accentCore.copy(alpha = 0.16f),
                                         center = center,
                                         radius = ringR
                                     ),
                                     radius = ringR,
                                     center = center
                                 )
-                                // Lapisan stroke neon ring: lembut -> sedang -> inti terang
                                 drawCircle(
-                                    color = accentGlow.copy(alpha = 0.16f),
+                                    color = accentGlow.copy(alpha = 0.10f),
                                     radius = ringR,
                                     center = center,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 6.dp.toPx())
-                                )
-                                drawCircle(
-                                    color = accentGlow.copy(alpha = 0.32f),
-                                    radius = ringR,
-                                    center = center,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx())
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.dp.toPx())
                                 )
                                 drawCircle(
                                     color = accentCore,
                                     radius = ringR,
                                     center = center,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.7.dp.toPx())
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.9.dp.toPx())
                                 )
                             },
                         contentAlignment = Alignment.Center
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(66.dp)
+                                .size(64.dp)
                                 .clip(CircleShape)
                                 .clickable(onClick = onTogglePlay),
                             contentAlignment = Alignment.Center
                         ) {
                             if (state.isBuffering) {
-                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.8.dp, modifier = Modifier.size(26.dp))
+                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.6.dp, modifier = Modifier.size(24.dp))
                             } else {
-                                Icon(if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play, "Putar/Jeda", tint = Color.White, modifier = Modifier.size(28.dp))
+                                Icon(if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play, "Putar/Jeda", tint = Color.White, modifier = Modifier.size(26.dp))
                             }
                         }
                     }
-                    IconButton(onClick = onNext, modifier = Modifier.size(48.dp)) {
-                        Icon(TidoIcons.SkipNext, "Berikutnya", tint = Color.White, modifier = Modifier.size(30.dp))
+                    IconButton(onClick = onNext, modifier = Modifier.size(46.dp)) {
+                        Icon(TidoIcons.SkipNext, "Berikutnya", tint = Color(0xF0F1F5F9), modifier = Modifier.size(24.dp))
                     }
                     Box(
-                        modifier = Modifier.size(width = 48.dp, height = 54.dp),
+                        modifier = Modifier.size(width = 48.dp, height = 52.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        val repeatActive = state.repeatMode != RepeatMode.OFF
+                        val isRadioMode = state.radioActive || state.repeatMode == RepeatMode.RADIO
+                        val repeatActive = state.radioActive || state.repeatMode != RepeatMode.OFF
                         if (repeatActive) {
                             Spacer(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(40.dp)
                                     .drawBehind {
                                         drawCircle(
                                             brush = Brush.radialGradient(
-                                                0.00f to accentGlow.copy(alpha = 0.34f),
-                                                0.55f to accentGlow.copy(alpha = 0.12f),
+                                                0.00f to accentGlow.copy(alpha = 0.18f),
+                                                0.55f to accentGlow.copy(alpha = 0.06f),
                                                 1.00f to Color.Transparent
                                             ),
                                             radius = size.minDimension / 2f
@@ -1905,24 +1893,24 @@ fun FullPlayerOverlay(
                                     }
                             )
                         }
-                        val isRadioMode = state.repeatMode == RepeatMode.RADIO
-                        val loopDesc = when (state.repeatMode) {
-                            RepeatMode.OFF -> "Loop: Mati"
-                            RepeatMode.ALL -> "Loop: Semua"
-                            RepeatMode.ONE -> "Loop: 1 lagu"
-                            RepeatMode.RADIO -> "Autoplay Radio"
+                        val loopDesc = when {
+                            state.radioActive -> "Radio aktif — ketuk untuk matikan Radio & aktifkan Loop"
+                            state.repeatMode == RepeatMode.ALL -> "Loop: Semua"
+                            state.repeatMode == RepeatMode.ONE -> "Loop: 1 lagu"
+                            state.repeatMode == RepeatMode.RADIO -> "Autoplay Radio"
+                            else -> "Loop: Mati"
                         }
                         Box(contentAlignment = Alignment.Center) {
                             IconButton(onClick = onCycleRepeat) {
                                 Icon(
                                     if (isRadioMode) ArrowRightIcon else TidoIcons.Repeat,
                                     loopDesc,
-                                    tint = if (repeatActive) accentCore else TidoColors.TextDim,
-                                    modifier = Modifier.size(21.dp)
+                                    tint = if (repeatActive) accentCore else Color(0x9ECBD5E1),
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
-                            if (state.repeatMode == RepeatMode.ONE) {
-                                Text("1", fontSize = 9.sp, fontWeight = FontWeight.ExtraBold, color = accentCore, modifier = Modifier.padding(top = 18.dp))
+                            if (!state.radioActive && state.repeatMode == RepeatMode.ONE) {
+                                Text("1", fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, color = accentCore)
                             }
                         }
                         if (repeatActive) {
@@ -1930,21 +1918,18 @@ fun FullPlayerOverlay(
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(bottom = 2.dp)
-                                    .size(5.dp)
+                                    .size(4.5.dp)
                                     .drawBehind {
                                         drawCircle(
                                             brush = Brush.radialGradient(
-                                                0.00f to accentGlow.copy(alpha = 0.80f),
-                                                0.42f to accentGlow.copy(alpha = 0.32f),
+                                                0.00f to accentGlow.copy(alpha = 0.72f),
+                                                0.45f to accentGlow.copy(alpha = 0.25f),
                                                 1.00f to Color.Transparent,
-                                                radius = 12.dp.toPx()
+                                                radius = 10.dp.toPx()
                                             ),
-                                            radius = 12.dp.toPx()
+                                            radius = 10.dp.toPx()
                                         )
-                                        drawCircle(
-                                            color = accentCore,
-                                            radius = 2.4.dp.toPx()
-                                        )
+                                        drawCircle(color = accentCore, radius = 2.2.dp.toPx())
                                     }
                             )
                         }
@@ -2183,8 +2168,16 @@ private fun FpLyricsVizStrip(
                                 )
                             }
                         } else {
-                            lines.take(3).forEachIndexed { idx, ln ->
-                                val a = when (idx) { 0 -> 0.58f; 1 -> 0.40f; else -> 0.25f }
+                            Text(
+                                "♪  Intro",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = Color.White.copy(alpha = 0.42f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            lines.take(2).forEachIndexed { idx, ln ->
+                                val a = if (idx == 0) 0.58f else 0.36f
                                 Text(
                                     ln.text,
                                     fontSize = 13.5.sp,
@@ -2597,17 +2590,18 @@ private fun PlayerPillButton(
 ) {
     Row(
         modifier = modifier
+            .height(38.dp)
             .clip(RoundedCornerShape(999.dp))
-            .background(Color(0x20FFFFFF))
-            .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(999.dp))
+            .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
+            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, label, tint = Color.White, modifier = Modifier.size(16.dp))
+        Icon(icon, label, tint = Color(0xF0F1F5F9), modifier = Modifier.size(15.dp))
         Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xF0F1F5F9), maxLines = 1)
     }
 }
 
@@ -3526,4 +3520,28 @@ private fun FpPlaylistAddIcon(color: Color, modifier: Modifier = Modifier) {
         drawLine(color, androidx.compose.ui.geometry.Offset(19f * s, 14f * s), androidx.compose.ui.geometry.Offset(19f * s, 20f * s), w, cap)
         drawLine(color, androidx.compose.ui.geometry.Offset(16f * s, 17f * s), androidx.compose.ui.geometry.Offset(22f * s, 17f * s), w, cap)
     }
+}
+
+private val FullLyricsNoteIcon: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "FullLyricsNote",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f
+    ).apply {
+        path(
+            stroke = SolidColor(Color.White),
+            strokeLineWidth = 2f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        ) {
+            moveTo(4f, 6f); lineTo(20f, 6f)
+            moveTo(4f, 11f); lineTo(14f, 11f)
+            moveTo(4f, 16f); lineTo(12f, 16f)
+            moveTo(18f, 14f); lineTo(18f, 19f)
+            arcToRelative(2f, 2f, 0f, true, true, -2f, -2f)
+            moveTo(18f, 14f); lineTo(21f, 13f)
+        }
+    }.build()
 }
