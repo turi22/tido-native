@@ -141,6 +141,7 @@ import id.thuhri.tido.data.MotionCoverData
 import id.thuhri.tido.data.MotionPaletteData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import androidx.compose.runtime.DisposableEffect
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
