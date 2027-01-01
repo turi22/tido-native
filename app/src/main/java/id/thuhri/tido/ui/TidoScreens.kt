@@ -132,6 +132,7 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.ui.draw.blur
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
@@ -1367,7 +1368,8 @@ fun FullPlayerOverlay(
     lyricsLoading: Boolean = false,
     onSelectQueueIndex: (Int) -> Unit = {},
     onToggleAutoplayRadio: () -> Unit = {},
-    onAddTrackToPlaylist: ((TrackItem) -> Unit)? = null
+    onAddTrackToPlaylist: ((TrackItem) -> Unit)? = null,
+    onSelectQuality: ((AudioQualityOption) -> Unit)? = null
 ) {
     AnimatedVisibility(
         visible = visible && state.currentTrack != null,
@@ -1382,6 +1384,17 @@ fun FullPlayerOverlay(
         val fpPrefs = remember(fpCtx) { fpCtx.getSharedPreferences("tido_ui", android.content.Context.MODE_PRIVATE) }
         var stripMode by remember { mutableStateOf(fpPrefs.getString("fp_strip_mode", "lyrics") ?: "lyrics") }
         var showMoreModal by remember { mutableStateOf(false) }
+        var showQualityMenu by remember { mutableStateOf(false) }
+        var motionMode by remember { mutableStateOf(fpPrefs.getString("fp_motion_mode", "OFF") ?: "OFF") }
+        val setMotionMode: (String) -> Unit = { mode ->
+            val safe = when (mode.uppercase()) {
+                "TIDAL" -> "TIDAL"
+                "APPLE" -> "APPLE"
+                else -> "OFF"
+            }
+            motionMode = safe
+            fpPrefs.edit().putString("fp_motion_mode", safe).apply()
+        }
         val setStripMode: (String) -> Unit = { mode ->
             val safe = if (mode == "viz") "viz" else "lyrics"
             stripMode = safe
@@ -1404,7 +1417,13 @@ fun FullPlayerOverlay(
         var dragPos by remember { mutableFloatStateOf(0f) }
         val sliderVal = if (dragging) dragPos else (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
 
+        val blurFpBg = showMoreModal && !solidLite && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
         Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (blurFpBg) Modifier.blur(16.dp) else Modifier)
+            ) {
             AmbientBackdropLayer(ambient = state.ambient, solidLite = solidLite)
             if (queueDimProgress > 0.005f) {
                 Box(
@@ -1553,7 +1572,10 @@ fun FullPlayerOverlay(
                                 ),
                                 RoundedCornerShape(999.dp)
                             )
-                            .clickable(onClick = onOpenQuality)
+                            .clickable {
+                                showMoreModal = false
+                                showQualityMenu = !showQualityMenu
+                            }
                             .padding(start = 9.dp, end = 11.dp, top = 4.dp, bottom = 4.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1679,7 +1701,10 @@ fun FullPlayerOverlay(
                                 modifier = Modifier.size(18.dp)
                             )
                         }
-                        IconButton(onClick = { showMoreModal = true }, modifier = Modifier.size(34.dp)) {
+                        IconButton(onClick = {
+                            showQualityMenu = false
+                            showMoreModal = true
+                        }, modifier = Modifier.size(34.dp)) {
                             Icon(MoreHorizIcon, "Opsi pemutar", tint = Color(0xEBFFFFFF), modifier = Modifier.size(18.dp))
                         }
                     }
@@ -2069,26 +2094,39 @@ fun FullPlayerOverlay(
                 }
             }
 
-            if (showMoreModal) {
-                FpMoreModal(
-                    stripMode = stripMode,
-                    qualityText = state.activeQualityDetail.ifBlank { state.activeQualityBadge.ifBlank { state.selectedQuality.shortLabel } },
+            }
+
+            AnimatedVisibility(
+                visible = showQualityMenu,
+                enter = fadeIn(tween(130)),
+                exit = fadeOut(tween(110))
+            ) {
+                FpQualityDropdown(
+                    selected = state.selectedQuality,
                     accentColor = accent,
                     accentSoft = accentSoft,
-                    accentFg = accentFg,
+                    solidLite = solidLite,
+                    onSelect = { opt ->
+                        showQualityMenu = false
+                        if (onSelectQuality != null) onSelectQuality(opt) else onOpenQuality()
+                    },
+                    onDismiss = { showQualityMenu = false }
+                )
+            }
+
+            AnimatedVisibility(
+                visible = showMoreModal,
+                enter = fadeIn(tween(140)),
+                exit = fadeOut(tween(120))
+            ) {
+                FpMoreModal(
+                    stripMode = stripMode,
+                    motionMode = motionMode,
+                    accentColor = accent,
+                    accentSoft = accentSoft,
+                    solidLite = solidLite,
                     onSelectStrip = { setStripMode(it) },
-                    onOpenLyrics = {
-                        showMoreModal = false
-                        onOpenLyrics()
-                    },
-                    onAddToPlaylist = {
-                        showMoreModal = false
-                        onAddToPlaylist()
-                    },
-                    onOpenQuality = {
-                        showMoreModal = false
-                        onOpenQuality()
-                    },
+                    onSelectMotion = { setMotionMode(it) },
                     onDismiss = { showMoreModal = false }
                 )
             }
@@ -2402,33 +2440,123 @@ private fun FpSpectrumVisualizer(
 }
 
 @Composable
-private fun FpMoreModal(
-    stripMode: String,
-    qualityText: String,
+private fun FpQualityDropdown(
+    selected: AudioQualityOption,
     accentColor: Color,
     accentSoft: Color,
-    accentFg: Color,
-    onSelectStrip: (String) -> Unit,
-    onOpenLyrics: () -> Unit,
-    onAddToPlaylist: () -> Unit,
-    onOpenQuality: () -> Unit,
+    solidLite: Boolean,
+    onSelect: (AudioQualityOption) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val dismissInteraction = remember { MutableInteractionSource() }
+    val cardInteraction = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(16.dp)
+    val itemShape = RoundedCornerShape(10.dp)
+    val options = remember {
+        listOf(
+            AudioQualityOption.HI_RES to "MAX (Hi-Res / Lossless)",
+            AudioQualityOption.LOSSLESS to "LOSSLESS (FLAC 16-bit)",
+            AudioQualityOption.HIGH to "HIGH (320 kbps AAC)",
+            AudioQualityOption.LOW to "LOW (96 kbps AAC)"
+        )
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x99060912))
-            .clickable(onClick = onDismiss),
+            .clickable(interactionSource = dismissInteraction, indication = null, onClick = onDismiss)
+    ) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .statusBarsPadding()
+                .padding(top = 58.dp, end = 20.dp)
+                .width(248.dp)
+                .tidoDropShadow(alpha = 0.28f, blurRadius = 16.dp, offsetY = 8.dp, cornerRadius = 16.dp)
+                .clip(shape)
+                .background(
+                    if (solidLite) {
+                        Brush.verticalGradient(listOf(Color(0xF50E121C), Color(0xF70C101A)))
+                    } else {
+                        Brush.verticalGradient(listOf(Color(0xCC121724), Color(0xDE0B0F1A)))
+                    }
+                )
+                .border(1.dp, Color.White.copy(alpha = 0.16f), shape)
+                .clickable(interactionSource = cardInteraction, indication = null) {}
+                .padding(6.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            options.forEach { (opt, label) ->
+                val active = opt == selected
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(itemShape)
+                        .background(if (active) accentColor.copy(alpha = 0.30f) else Color.Transparent)
+                        .clickable { onSelect(opt) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 13.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        color = if (active) accentSoft else Color.White.copy(alpha = 0.92f),
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (active) {
+                        Spacer(Modifier.width(8.dp))
+                        Icon(
+                            TidoIcons.Check,
+                            contentDescription = "Aktif",
+                            tint = accentSoft,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FpMoreModal(
+    stripMode: String,
+    motionMode: String,
+    accentColor: Color,
+    accentSoft: Color,
+    solidLite: Boolean,
+    onSelectStrip: (String) -> Unit,
+    onSelectMotion: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val dismissInteraction = remember { MutableInteractionSource() }
+    val cardInteraction = remember { MutableInteractionSource() }
+    val hasNativeBlur = !solidLite && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
+    val cardShape = RoundedCornerShape(20.dp)
+    val segTrackShape = RoundedCornerShape(13.dp)
+    val segBtnShape = RoundedCornerShape(9.dp)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(if (hasNativeBlur) Color(0x9E05080E) else Color(0xC805080E))
+            .clickable(interactionSource = dismissInteraction, indication = null, onClick = onDismiss),
         contentAlignment = Alignment.Center
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth(0.86f)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Color(0xEE141824))
-                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(22.dp))
-                .clickable(enabled = false) {}
-                .padding(18.dp),
+                .widthIn(max = 320.dp)
+                .tidoDropShadow(alpha = 0.34f, blurRadius = 22.dp, offsetY = 10.dp, cornerRadius = 20.dp)
+                .clip(cardShape)
+                .background(Brush.linearGradient(listOf(Color(0xF0161C26), Color(0xF70C1018))))
+                .border(1.dp, Color.White.copy(alpha = 0.13f), cardShape)
+                .clickable(interactionSource = cardInteraction, indication = null) {}
+                .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Row(
@@ -2438,69 +2566,116 @@ private fun FpMoreModal(
                 Text(
                     "Opsi Pemutar",
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White,
+                    fontWeight = FontWeight.ExtraBold,
+                    color = Color(0xFFF8FAFC),
                     modifier = Modifier.weight(1f)
                 )
                 Box(
                     modifier = Modifier
                         .size(30.dp)
                         .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.08f))
+                        .background(Color.White.copy(alpha = 0.07f))
+                        .border(1.dp, Color.White.copy(alpha = 0.12f), CircleShape)
                         .clickable(onClick = onDismiss),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("×", fontSize = 18.sp, color = Color.White.copy(alpha = 0.85f))
+                    Icon(
+                        TidoIcons.Close,
+                        contentDescription = "Tutup",
+                        tint = Color(0xE6E2E8F0),
+                        modifier = Modifier.size(14.dp)
+                    )
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text(
-                    "Tampilan Area Tengah",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TidoColors.TextSecondary
+                    "TAMPILAN AREA TENGAH",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.55.sp,
+                    color = Color(0xB8CBD5E1)
                 )
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(segTrackShape)
                         .background(Color.White.copy(alpha = 0.06f))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), segTrackShape)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     listOf("viz" to "Visualizer", "lyrics" to "Lirik").forEach { (key, label) ->
                         val active = stripMode == key
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (active) accentColor else Color.Transparent)
+                                .clip(segBtnShape)
+                                .background(if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (active) accentColor.copy(alpha = 0.55f) else Color.Transparent,
+                                    segBtnShape
+                                )
                                 .clickable { onSelectStrip(key) }
-                                .padding(vertical = 9.dp),
+                                .padding(vertical = 8.dp, horizontal = 6.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 label,
-                                fontSize = 13.sp,
-                                fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                color = if (active) accentFg else Color.White.copy(alpha = 0.78f)
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) accentSoft else Color(0xDBE2E8F0),
+                                maxLines = 1
                             )
                         }
                     }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
                 Text(
-                    "Tindakan",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = TidoColors.TextSecondary
+                    "SAMPUL ANIMASI",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.55.sp,
+                    color = Color(0xB8CBD5E1)
                 )
-                FpMoreActionRow("Buka Lirik Penuh", "Tampilan lirik penuh layar", accentSoft, onOpenLyrics)
-                FpMoreActionRow("Tambah ke Playlist", "Simpan lagu ke daftar putar", accentSoft, onAddToPlaylist)
-                FpMoreActionRow("Kualitas Audio", qualityText, accentSoft, onOpenQuality)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(segTrackShape)
+                        .background(Color.White.copy(alpha = 0.06f))
+                        .border(1.dp, Color.White.copy(alpha = 0.10f), segTrackShape)
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("TIDAL" to "TIDAL", "APPLE" to "Apple", "OFF" to "OFF").forEach { (key, label) ->
+                        val active = motionMode.equals(key, ignoreCase = true)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(segBtnShape)
+                                .background(if (active) accentColor.copy(alpha = 0.20f) else Color.Transparent)
+                                .border(
+                                    1.dp,
+                                    if (active) accentColor.copy(alpha = 0.55f) else Color.Transparent,
+                                    segBtnShape
+                                )
+                                .clickable { onSelectMotion(key) }
+                                .padding(vertical = 8.dp, horizontal = 6.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (active) accentSoft else Color(0xDBE2E8F0),
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
             }
         }
     }

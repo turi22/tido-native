@@ -732,6 +732,7 @@ private fun TidoAppRoot(
             onOpenLyrics = { showLyrics = true },
             onOpenQueue = { showQueueSheet = true },
             onOpenQuality = { showQualitySheet = true },
+            onSelectQuality = { q -> player.setQuality(q) },
             onStartRadio = {
                 val tid = pState.currentTrack?.id
                 if (tid != null) {
