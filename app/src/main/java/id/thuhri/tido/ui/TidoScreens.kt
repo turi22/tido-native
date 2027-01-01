@@ -133,6 +133,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.draw.blur
+import androidx.compose.foundation.layout.widthIn
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
