@@ -61,15 +61,11 @@ fun VinylCoverStack(
                     .zIndex(0f)
                     .size(vinylSize)
                     .offset(x = coverSize * 0.225f)
+                    .tidoDropShadow(alpha = 0.60f, blurRadius = 22.dp, offsetY = 12.dp, cornerRadius = 999.dp)
+                    .tidoDropShadow(alpha = 0.42f, blurRadius = 8.dp, offsetY = 4.dp, cornerRadius = 999.dp)
                     .graphicsLayer {
                         rotationZ = vinylRotationDegrees
                     }
-                    .shadow(
-                        elevation = 14.dp,
-                        shape = CircleShape,
-                        ambientColor = Color.Black,
-                        spotColor = Color.Black
-                    )
                     .clip(CircleShape)
                     .drawBehind {
                         val outerR = size.minDimension / 2f
@@ -139,6 +135,8 @@ fun VinylCoverStack(
                     .graphicsLayer {
                         rotationZ = 4.2f
                     }
+                    .tidoDropShadow(alpha = 0.44f, blurRadius = 18.dp, offsetY = 10.dp, spread = (-2).dp, cornerRadius = outerRadius)
+                    .tidoDropShadow(alpha = 0.28f, blurRadius = 6.dp, offsetY = 3.dp, cornerRadius = outerRadius)
                     .clip(cardShape)
                     .background(
                         Brush.linearGradient(
@@ -163,6 +161,8 @@ fun VinylCoverStack(
                     .graphicsLayer {
                         rotationZ = -5.5f
                     }
+                    .tidoDropShadow(alpha = 0.48f, blurRadius = 18.dp, offsetY = 10.dp, spread = (-2).dp, cornerRadius = outerRadius)
+                    .tidoDropShadow(alpha = 0.30f, blurRadius = 6.dp, offsetY = 3.dp, cornerRadius = outerRadius)
                     .clip(cardShape)
                     .background(accentColor.copy(alpha = 0.025f))
                     .background(
@@ -184,12 +184,8 @@ fun VinylCoverStack(
                 modifier = Modifier
                     .zIndex(3f)
                     .size(coverSize)
-                    .shadow(
-                        elevation = 20.dp,
-                        shape = cardShape,
-                        ambientColor = Color.Black,
-                        spotColor = Color.Black
-                    )
+                    .tidoDropShadow(alpha = 0.72f, blurRadius = 28.dp, offsetY = 16.dp, spread = (-4).dp, cornerRadius = outerRadius)
+                    .tidoDropShadow(alpha = 0.50f, blurRadius = 12.dp, offsetY = 6.dp, spread = (-2).dp, cornerRadius = outerRadius)
                     .clip(cardShape)
                     .background(
                         Brush.linearGradient(

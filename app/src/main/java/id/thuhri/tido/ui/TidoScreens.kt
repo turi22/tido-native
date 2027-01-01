@@ -1,5 +1,10 @@
 package id.thuhri.tido.ui
 
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.toArgb
+
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeJoin
@@ -1424,9 +1429,19 @@ fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
+                            .tidoDropShadow(alpha = 0.44f, blurRadius = 13.dp, offsetY = 7.dp)
+                            .tidoDropShadow(alpha = 0.28f, blurRadius = 4.dp, offsetY = 2.dp)
                             .clip(CircleShape)
                             .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
-                            .border(1.dp, Color(0x24FFFFFF), CircleShape)
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    0.00f to Color(0x42FFFFFF),
+                                    0.30f to Color(0x22FFFFFF),
+                                    1.00f to Color(0x14FFFFFF)
+                                ),
+                                CircleShape
+                            )
                             .clickable(onClick = onCollapse),
                         contentAlignment = Alignment.Center
                     ) {
@@ -1435,16 +1450,47 @@ fun FullPlayerOverlay(
                     Spacer(Modifier.weight(1f))
                     Row(
                         modifier = Modifier
+                            .tidoDropShadow(alpha = 0.44f, blurRadius = 13.dp, offsetY = 7.dp)
+                            .tidoDropShadow(alpha = 0.28f, blurRadius = 4.dp, offsetY = 2.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
-                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    0.00f to Color(0x40FFFFFF),
+                                    0.30f to Color(0x22FFFFFF),
+                                    1.00f to Color(0x14FFFFFF)
+                                ),
+                                RoundedCornerShape(999.dp)
+                            )
                             .padding(3.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val pActive = pagerState.currentPage == 0
                         Box(
                             modifier = Modifier
+                                .then(
+                                    if (pActive) {
+                                        Modifier
+                                            .tidoDropShadow(alpha = 0.32f, blurRadius = 7.dp, offsetY = 3.dp)
+                                            .tidoDropShadow(color = accent, alpha = 0.20f, blurRadius = 6.dp, offsetY = 0.dp)
+                                    } else Modifier
+                                )
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (pagerState.currentPage == 0) accent else Color.Transparent)
+                                .background(if (pActive) accent else Color.Transparent)
+                                .then(
+                                    if (pActive) {
+                                        Modifier.border(
+                                            0.8.dp,
+                                            Brush.verticalGradient(
+                                                0.00f to Color(0x45FFFFFF),
+                                                0.55f to Color(0x14FFFFFF),
+                                                1.00f to Color.Transparent
+                                            ),
+                                            RoundedCornerShape(999.dp)
+                                        )
+                                    } else Modifier
+                                )
                                 .clickable { fpScope.launch { pagerState.animateScrollToPage(0) } }
                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                         ) {
@@ -1458,8 +1504,28 @@ fun FullPlayerOverlay(
                         val qActive = pagerState.currentPage == 1
                         Box(
                             modifier = Modifier
+                                .then(
+                                    if (qActive) {
+                                        Modifier
+                                            .tidoDropShadow(alpha = 0.32f, blurRadius = 7.dp, offsetY = 3.dp)
+                                            .tidoDropShadow(color = accent, alpha = 0.20f, blurRadius = 6.dp, offsetY = 0.dp)
+                                    } else Modifier
+                                )
                                 .clip(RoundedCornerShape(999.dp))
                                 .background(if (qActive) accent else Color.Transparent)
+                                .then(
+                                    if (qActive) {
+                                        Modifier.border(
+                                            0.8.dp,
+                                            Brush.verticalGradient(
+                                                0.00f to Color(0x45FFFFFF),
+                                                0.55f to Color(0x14FFFFFF),
+                                                1.00f to Color.Transparent
+                                            ),
+                                            RoundedCornerShape(999.dp)
+                                        )
+                                    } else Modifier
+                                )
                                 .clickable { fpScope.launch { pagerState.animateScrollToPage(1) } }
                                 .padding(horizontal = 11.dp, vertical = 5.dp)
                         ) {
@@ -1474,9 +1540,19 @@ fun FullPlayerOverlay(
                     Spacer(Modifier.weight(1f))
                     Box(
                         modifier = Modifier
+                            .tidoDropShadow(alpha = 0.44f, blurRadius = 13.dp, offsetY = 7.dp)
+                            .tidoDropShadow(alpha = 0.28f, blurRadius = 4.dp, offsetY = 2.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
-                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    0.00f to Color(0x40FFFFFF),
+                                    0.30f to Color(0x22FFFFFF),
+                                    1.00f to Color(0x14FFFFFF)
+                                ),
+                                RoundedCornerShape(999.dp)
+                            )
                             .clickable(onClick = onOpenQuality)
                             .padding(start = 9.dp, end = 11.dp, top = 4.dp, bottom = 4.dp)
                     ) {
@@ -1570,9 +1646,19 @@ fun FullPlayerOverlay(
                     Spacer(Modifier.width(10.dp))
                     Row(
                         modifier = Modifier
+                            .tidoDropShadow(alpha = 0.42f, blurRadius = 13.dp, offsetY = 7.dp)
+                            .tidoDropShadow(alpha = 0.26f, blurRadius = 4.dp, offsetY = 2.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Color(0x16FFFFFF))
-                            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
+                            .border(
+                                1.dp,
+                                Brush.verticalGradient(
+                                    0.00f to Color(0x40FFFFFF),
+                                    0.30f to Color(0x22FFFFFF),
+                                    1.00f to Color(0x14FFFFFF)
+                                ),
+                                RoundedCornerShape(999.dp)
+                            )
                             .padding(horizontal = 6.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -1635,38 +1721,23 @@ fun FullPlayerOverlay(
                             .fillMaxWidth()
                             .height(26.dp)
                             .drawBehind {
-                                val trackH = 3.5.dp.toPx()
+                                val trackH = 3.8.dp.toPx()
                                 val y = (size.height - trackH) / 2f
+                                val thumbR = 5.8.dp.toPx()
                                 val activeW = (size.width * sliderVal).coerceIn(0f, size.width)
-                                val tx = activeW.coerceIn(6.dp.toPx(), size.width - 6.dp.toPx())
+                                val tx = activeW.coerceIn(thumbR + 0.8.dp.toPx(), size.width - thumbR - 0.8.dp.toPx())
                                 val ty = size.height / 2f
 
                                 drawRoundRect(
-                                    color = Color(0x36FFFFFF),
+                                    color = Color(0x29FFFFFF),
                                     topLeft = Offset(0f, y),
                                     size = androidx.compose.ui.geometry.Size(size.width, trackH),
                                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH, trackH)
                                 )
                                 if (activeW > 1f) {
-                                    val glowH = 9.dp.toPx()
-                                    val gy = (size.height - glowH) / 2f
                                     drawRoundRect(
                                         brush = Brush.horizontalGradient(
-                                            colors = listOf(
-                                                Color.Transparent,
-                                                accentGlow.copy(alpha = 0.24f),
-                                                accentGlow.copy(alpha = 0.46f)
-                                            ),
-                                            startX = 0f,
-                                            endX = activeW
-                                        ),
-                                        topLeft = Offset(0f, gy),
-                                        size = androidx.compose.ui.geometry.Size(activeW, glowH),
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(glowH, glowH)
-                                    )
-                                    drawRoundRect(
-                                        brush = Brush.horizontalGradient(
-                                            colors = listOf(accent.copy(alpha = 0.72f), accentCore),
+                                            colors = listOf(accent.copy(alpha = 0.56f), accentCore),
                                             startX = 0f,
                                             endX = activeW
                                         ),
@@ -1675,32 +1746,27 @@ fun FullPlayerOverlay(
                                         cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH, trackH)
                                     )
                                 }
-                                // Bloom luar lembut thumb
+                                // Halo rapat di luar thumb sesuai referensi
+                                val haloR = 12.5.dp.toPx()
                                 drawCircle(
                                     brush = Brush.radialGradient(
-                                        0.00f to accentGlow.copy(alpha = 0.48f),
-                                        0.45f to accentGlow.copy(alpha = 0.18f),
+                                        0.00f to accentGlow.copy(alpha = 0.55f),
+                                        0.48f to accentGlow.copy(alpha = 0.44f),
+                                        0.72f to accentGlow.copy(alpha = 0.14f),
                                         1.00f to Color.Transparent,
                                         center = Offset(tx, ty),
-                                        radius = 22.dp.toPx()
+                                        radius = haloR
                                     ),
-                                    radius = 22.dp.toPx(),
+                                    radius = haloR,
                                     center = Offset(tx, ty)
                                 )
-                                // Halo neon rapat di tepi thumb
+                                drawCircle(Color.White, radius = thumbR, center = Offset(tx, ty))
                                 drawCircle(
-                                    brush = Brush.radialGradient(
-                                        0.00f to Color.White.copy(alpha = 0.96f),
-                                        0.48f to accentCore.copy(alpha = 0.85f),
-                                        0.72f to accentGlow.copy(alpha = 0.42f),
-                                        1.00f to Color.Transparent,
-                                        center = Offset(tx, ty),
-                                        radius = 12.dp.toPx()
-                                    ),
-                                    radius = 12.dp.toPx(),
-                                    center = Offset(tx, ty)
+                                    color = accentCore.copy(alpha = 0.85f),
+                                    radius = thumbR,
+                                    center = Offset(tx, ty),
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx())
                                 )
-                                drawCircle(Color.White, radius = 5.5.dp.toPx(), center = Offset(tx, ty))
                             }
                     )
                     Slider(
@@ -1732,22 +1798,6 @@ fun FullPlayerOverlay(
                         modifier = Modifier.size(width = 48.dp, height = 52.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        if (state.shuffle) {
-                            Spacer(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .drawBehind {
-                                        drawCircle(
-                                            brush = Brush.radialGradient(
-                                                0.00f to accentGlow.copy(alpha = 0.18f),
-                                                0.55f to accentGlow.copy(alpha = 0.06f),
-                                                1.00f to Color.Transparent
-                                            ),
-                                            radius = size.minDimension / 2f
-                                        )
-                                    }
-                            )
-                        }
                         IconButton(onClick = onToggleShuffle) {
                             Icon(
                                 TidoIcons.Shuffle,
@@ -1765,12 +1815,12 @@ fun FullPlayerOverlay(
                                     .drawBehind {
                                         drawCircle(
                                             brush = Brush.radialGradient(
-                                                0.00f to accentGlow.copy(alpha = 0.72f),
-                                                0.45f to accentGlow.copy(alpha = 0.25f),
+                                                0.00f to accentGlow.copy(alpha = 0.48f),
+                                                0.46f to accentGlow.copy(alpha = 0.16f),
                                                 1.00f to Color.Transparent,
-                                                radius = 10.dp.toPx()
+                                                radius = 6.5.dp.toPx()
                                             ),
-                                            radius = 10.dp.toPx()
+                                            radius = 6.5.dp.toPx()
                                         )
                                         drawCircle(color = accentCore, radius = 2.2.dp.toPx())
                                     }
@@ -1785,15 +1835,31 @@ fun FullPlayerOverlay(
                             .size(78.dp)
                             .drawBehind {
                                 val ringR = 32.dp.toPx()
-                                val outerR = ringR + 18.dp.toPx()
+                                // Drop shadow halus agar tombol Play terasa melayang
+                                val shadowCenter = Offset(center.x, center.y + 8.dp.toPx())
+                                val shadowR = ringR + 11.dp.toPx()
+                                drawCircle(
+                                    brush = Brush.radialGradient(
+                                        0.00f to Color.Black.copy(alpha = 0.34f),
+                                        0.58f to Color.Black.copy(alpha = 0.22f),
+                                        1.00f to Color.Transparent,
+                                        center = shadowCenter,
+                                        radius = shadowR
+                                    ),
+                                    radius = shadowR,
+                                    center = shadowCenter
+                                )
+                                // Satu halo luar pendek & rapat di pinggir ring
+                                val outerR = ringR + 10.dp.toPx()
                                 val ringRatio = (ringR / outerR).coerceIn(0.1f, 0.9f)
+                                val rem = 1f - ringRatio
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         0.00f to Color.Transparent,
                                         (ringRatio - 0.02f).coerceAtLeast(0f) to Color.Transparent,
-                                        ringRatio to accentGlow.copy(alpha = 0.26f),
-                                        (ringRatio + 0.16f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.10f),
-                                        (ringRatio + 0.34f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.03f),
+                                        ringRatio to accentGlow.copy(alpha = 0.34f),
+                                        ringRatio + rem * 0.30f to accentGlow.copy(alpha = 0.13f),
+                                        ringRatio + rem * 0.65f to accentGlow.copy(alpha = 0.03f),
                                         1.00f to Color.Transparent,
                                         center = center,
                                         radius = outerR
@@ -1801,38 +1867,26 @@ fun FullPlayerOverlay(
                                     radius = outerR,
                                     center = center
                                 )
-                                val tightR = ringR + 6.dp.toPx()
-                                val tightRatio = (ringR / tightR).coerceIn(0.1f, 0.9f)
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        0.00f to Color.Transparent,
-                                        (tightRatio - 0.03f).coerceAtLeast(0f) to Color.Transparent,
-                                        tightRatio to accentCore.copy(alpha = 0.30f),
-                                        (tightRatio + 0.20f).coerceAtMost(1f) to accentGlow.copy(alpha = 0.10f),
-                                        1.00f to Color.Transparent,
-                                        center = center,
-                                        radius = tightR
-                                    ),
-                                    radius = tightR,
-                                    center = center
-                                )
+                                // Isi tengah gelap bersih dengan sentuhan aksen tipis di bawah
                                 val fillCenter = Offset(center.x, center.y + ringR * 0.44f)
                                 drawCircle(
                                     brush = Brush.radialGradient(
-                                        0.00f to accent.copy(alpha = 0.24f),
-                                        0.58f to Color(0x8A1A1E28),
-                                        1.00f to Color(0xA30F121A),
+                                        0.00f to accent.copy(alpha = 0.14f),
+                                        0.55f to Color(0xA6141922),
+                                        1.00f to Color(0xC20B0E14),
                                         center = fillCenter,
                                         radius = ringR * 1.45f
                                     ),
                                     radius = ringR,
                                     center = center
                                 )
+                                // Inset rim halus
                                 drawCircle(
                                     brush = Brush.radialGradient(
                                         0.00f to Color.Transparent,
-                                        0.72f to Color.Transparent,
-                                        1.00f to accentCore.copy(alpha = 0.16f),
+                                        0.78f to Color.Transparent,
+                                        0.94f to accentCore.copy(alpha = 0.08f),
+                                        1.00f to accentCore.copy(alpha = 0.18f),
                                         center = center,
                                         radius = ringR
                                     ),
@@ -1840,16 +1894,16 @@ fun FullPlayerOverlay(
                                     center = center
                                 )
                                 drawCircle(
-                                    color = accentGlow.copy(alpha = 0.10f),
+                                    color = accentGlow.copy(alpha = 0.12f),
                                     radius = ringR,
                                     center = center,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 4.dp.toPx())
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx())
                                 )
                                 drawCircle(
                                     color = accentCore,
                                     radius = ringR,
                                     center = center,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.9.dp.toPx())
+                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.0.dp.toPx())
                                 )
                             },
                         contentAlignment = Alignment.Center
@@ -1877,22 +1931,6 @@ fun FullPlayerOverlay(
                     ) {
                         val isRadioMode = state.radioActive || state.repeatMode == RepeatMode.RADIO
                         val repeatActive = state.radioActive || state.repeatMode != RepeatMode.OFF
-                        if (repeatActive) {
-                            Spacer(
-                                modifier = Modifier
-                                    .size(40.dp)
-                                    .drawBehind {
-                                        drawCircle(
-                                            brush = Brush.radialGradient(
-                                                0.00f to accentGlow.copy(alpha = 0.18f),
-                                                0.55f to accentGlow.copy(alpha = 0.06f),
-                                                1.00f to Color.Transparent
-                                            ),
-                                            radius = size.minDimension / 2f
-                                        )
-                                    }
-                            )
-                        }
                         val loopDesc = when {
                             state.radioActive -> "Radio aktif — ketuk untuk matikan Radio & aktifkan Loop"
                             state.repeatMode == RepeatMode.ALL -> "Loop: Semua"
@@ -1922,12 +1960,12 @@ fun FullPlayerOverlay(
                                     .drawBehind {
                                         drawCircle(
                                             brush = Brush.radialGradient(
-                                                0.00f to accentGlow.copy(alpha = 0.72f),
-                                                0.45f to accentGlow.copy(alpha = 0.25f),
+                                                0.00f to accentGlow.copy(alpha = 0.48f),
+                                                0.46f to accentGlow.copy(alpha = 0.16f),
                                                 1.00f to Color.Transparent,
-                                                radius = 10.dp.toPx()
+                                                radius = 6.5.dp.toPx()
                                             ),
-                                            radius = 10.dp.toPx()
+                                            radius = 6.5.dp.toPx()
                                         )
                                         drawCircle(color = accentCore, radius = 2.2.dp.toPx())
                                     }
@@ -2591,9 +2629,19 @@ private fun PlayerPillButton(
     Row(
         modifier = modifier
             .height(38.dp)
+            .tidoDropShadow(alpha = 0.44f, blurRadius = 8.dp, offsetY = 4.dp, spread = (-1).dp)
+            .tidoDropShadow(alpha = 0.26f, blurRadius = 3.dp, offsetY = 2.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
-            .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(999.dp))
+            .border(
+                1.dp,
+                Brush.verticalGradient(
+                    0.00f to Color(0x40FFFFFF),
+                    0.30f to Color(0x20FFFFFF),
+                    1.00f to Color(0x14FFFFFF)
+                ),
+                RoundedCornerShape(999.dp)
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp),
         horizontalArrangement = Arrangement.Center,
@@ -3544,4 +3592,43 @@ private val FullLyricsNoteIcon: ImageVector by lazy {
             moveTo(18f, 14f); lineTo(21f, 13f)
         }
     }.build()
+}
+
+internal fun Modifier.tidoDropShadow(
+    color: Color = Color.Black,
+    alpha: Float = 0.40f,
+    blurRadius: Dp = 14.dp,
+    offsetY: Dp = 6.dp,
+    offsetX: Dp = 0.dp,
+    spread: Dp = 0.dp,
+    cornerRadius: Dp = 999.dp
+): Modifier = this.drawWithCache {
+    val blurPx = blurRadius.toPx()
+    val spreadPx = spread.toPx()
+    val dx = offsetX.toPx()
+    val dy = offsetY.toPx()
+    val left = -spreadPx + dx
+    val top = -spreadPx + dy
+    val right = size.width + spreadPx + dx
+    val bottom = size.height + spreadPx + dy
+    if (blurPx <= 0.5f || alpha <= 0.001f || right <= left || bottom <= top) {
+        onDrawBehind {}
+    } else {
+        val maxR = minOf(right - left, bottom - top) / 2f
+        val r = cornerRadius.toPx().coerceIn(0f, maxR)
+        val rect = android.graphics.RectF(left, top, right, bottom)
+        val paint = android.graphics.Paint().apply {
+            isAntiAlias = true
+            this.color = color.copy(alpha = alpha).toArgb()
+            maskFilter = android.graphics.BlurMaskFilter(
+                blurPx,
+                android.graphics.BlurMaskFilter.Blur.NORMAL
+            )
+        }
+        onDrawBehind {
+            drawIntoCanvas { canvas ->
+                canvas.nativeCanvas.drawRoundRect(rect, r, r, paint)
+            }
+        }
+    }
 }
