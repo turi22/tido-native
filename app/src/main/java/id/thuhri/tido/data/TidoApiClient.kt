@@ -291,7 +291,11 @@ class TidoApiClient(context: Context) {
             }
         }
 
-    suspend fun fetchLyrics(track: TrackItem, forceRefresh: Boolean = false): ApiResult<LyricsData> =
+    suspend fun fetchLyrics(
+        track: TrackItem,
+        forceRefresh: Boolean = false,
+        preferredSource: String = ""
+    ): ApiResult<LyricsData> =
         withContext(Dispatchers.IO) {
             val body = JSONObject().apply {
                 put("track_id", track.id)
@@ -300,6 +304,7 @@ class TidoApiClient(context: Context) {
                 put("album", track.album)
                 put("duration", track.durationSec)
                 put("force_refresh", forceRefresh)
+                if (preferredSource.isNotBlank()) put("preferred_source", preferredSource.trim().lowercase())
             }
             when (val r = execJson("POST", "/api/web/lyrics", body)) {
                 is ApiResult.Success -> ApiResult.Success(parseLyrics(r.data, track.id))
@@ -787,7 +792,7 @@ class TidoApiClient(context: Context) {
                 if (wordsArr != null) {
                     for (j in 0 until wordsArr.length()) {
                         val w = wordsArr.optJSONObject(j) ?: continue
-                        val wt = w.optString("text", w.optString("word", w.optString("w", "")))
+                        val wt = w.optString("text", w.optString("word", w.optString("w", w.optString("txt", ""))))
                         if (wt.isEmpty()) continue
                         val wExplicitMs = w.has("start_ms") || w.has("time_ms") || w.has("startMs") || w.has("t_ms")
                         val wsRaw = firstDouble(w, "start_ms", "time_ms", "startMs", "t_ms", "start", "time", "t")

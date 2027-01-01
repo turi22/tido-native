@@ -142,6 +142,13 @@ import id.thuhri.tido.data.MotionPaletteData
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.DisposableEffect
+import android.os.SystemClock
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.text.TextLayoutResult
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
@@ -3009,6 +3016,157 @@ private fun PlayerQuickChip(icon: ImageVector, label: String, onClick: () -> Uni
     }
 }
 
+private data class LyrSourceOption(val id: String, val label: String)
+
+private val TIDO_LYRIC_SOURCES = listOf(
+    LyrSourceOption("amll", "AMLL TTML"),
+    LyrSourceOption("apple", "Apple Music"),
+    LyrSourceOption("youlyplus", "YouLyPlus"),
+    LyrSourceOption("unison", "Unison"),
+    LyrSourceOption("betterlyrics", "Better Lyrics"),
+    LyrSourceOption("lrcred", "lrc.red"),
+    LyrSourceOption("musixmatch", "Musixmatch"),
+    LyrSourceOption("netease", "NetEase"),
+    LyrSourceOption("kugou", "Kugou"),
+    LyrSourceOption("tidal", "TIDAL"),
+    LyrSourceOption("lrclib", "LRCLIB")
+)
+
+private val TIDO_LYRIC_OFFSET_STEPS = listOf(-1.0, -0.5, -0.1, 0.1, 0.5, 1.0)
+
+private fun lyrSourceLabel(id: String): String {
+    val sid = id.trim().lowercase()
+    return TIDO_LYRIC_SOURCES.firstOrNull { it.id == sid }?.label
+        ?: if (sid.isNotEmpty()) sid.uppercase() else "SUMBER"
+}
+
+private fun fmtLyrOffset(v: Double): String {
+    val n = (kotlin.math.round(v * 10.0) / 10.0).coerceIn(-15.0, 15.0)
+    if (kotlin.math.abs(n) < 0.05) return "0.0s"
+    val sign = if (n > 0.0) "+" else ""
+    return sign + String.format(java.util.Locale.US, "%.1fs", n)
+}
+
+private data class LyricWordTextData(val text: String, val ranges: List<Pair<Int, Int>>)
+
+@Composable
+private fun LyricLineRowText(
+    line: LyricLine,
+    isCur: Boolean,
+    isPast: Boolean,
+    adjPosMs: Long,
+    isRtl: Boolean,
+    dist: Int,
+    onClick: () -> Unit
+) {
+    val hasWords = isCur && line.words.isNotEmpty()
+    val wordData = remember(line.text, line.words) {
+        if (line.words.isEmpty()) {
+            LyricWordTextData(line.text.ifBlank { "♪" }, emptyList())
+        } else {
+            val sb = StringBuilder()
+            val ranges = ArrayList<Pair<Int, Int>>(line.words.size)
+            line.words.forEachIndexed { wi, w ->
+                val start = sb.length
+                sb.append(w.text)
+                val end = sb.length
+                ranges.add(start to end)
+                if (wi != line.words.lastIndex && !w.text.endsWith(" ")) sb.append(' ')
+            }
+            val built = sb.toString()
+            if (built.isBlank()) LyricWordTextData(line.text.ifBlank { "♪" }, emptyList())
+            else LyricWordTextData(built, ranges)
+        }
+    }
+    var layoutRef by remember(wordData.text) { mutableStateOf<TextLayoutResult?>(null) }
+
+    val displayText = if (hasWords && wordData.ranges.size == line.words.size) {
+        val dimColor = Color.White.copy(alpha = 0.38f)
+        val fullColor = Color.White
+        val layout = layoutRef?.takeIf { it.layoutInput.text.length == wordData.text.length }
+        buildAnnotatedString {
+            append(wordData.text)
+            addStyle(SpanStyle(color = dimColor), 0, wordData.text.length)
+            line.words.forEachIndexed { wi, w ->
+                val (rs, re) = wordData.ranges[wi]
+                if (rs < 0 || re <= rs || re > wordData.text.length) return@forEachIndexed
+                when {
+                    adjPosMs >= w.endMs -> addStyle(SpanStyle(color = fullColor), rs, re)
+                    adjPosMs <= w.startMs -> addStyle(SpanStyle(color = dimColor), rs, re)
+                    else -> {
+                        val dur = (w.endMs - w.startMs).coerceAtLeast(50L).toFloat()
+                        val pct = ((adjPosMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
+                        val p1 = (pct - 0.08f).coerceIn(0f, 1f)
+                        val p2 = (pct + 0.08f).coerceIn(p1 + 0.001f, 1f)
+                        val bStart = layout?.getBoundingBox(rs)
+                        val bEnd = layout?.getBoundingBox((re - 1).coerceAtLeast(rs))
+                        val sameLine = layout != null &&
+                            layout.getLineForOffset(rs) == layout.getLineForOffset((re - 1).coerceAtLeast(rs))
+                        val left = if (bStart != null && bEnd != null) minOf(bStart.left, bEnd.left) else 0f
+                        val right = if (bStart != null && bEnd != null) maxOf(bStart.right, bEnd.right) else 0f
+                        if (sameLine && right - left > 1f) {
+                            val brush = if (!isRtl) {
+                                Brush.horizontalGradient(
+                                    0f to fullColor,
+                                    p1 to fullColor,
+                                    p2 to dimColor,
+                                    1f to dimColor,
+                                    startX = left,
+                                    endX = right
+                                )
+                            } else {
+                                val r1 = (1f - p2).coerceIn(0f, 1f)
+                                val r2 = (1f - p1).coerceIn(r1 + 0.001f, 1f)
+                                Brush.horizontalGradient(
+                                    0f to dimColor,
+                                    r1 to dimColor,
+                                    r2 to fullColor,
+                                    1f to fullColor,
+                                    startX = left,
+                                    endX = right
+                                )
+                            }
+                            addStyle(SpanStyle(brush = brush), rs, re)
+                        } else {
+                            addStyle(SpanStyle(color = Color.White.copy(alpha = 0.38f + 0.62f * pct)), rs, re)
+                        }
+                    }
+                }
+            }
+        }
+    } else {
+        val lineColor = when {
+            isCur -> Color.White
+            isPast -> Color.White.copy(alpha = 0.56f)
+            dist >= 4 -> Color.White.copy(alpha = 0.28f)
+            else -> Color.White.copy(alpha = 0.36f)
+        }
+        buildAnnotatedString {
+            val txt = line.text.ifBlank { "♪" }
+            append(txt)
+            addStyle(SpanStyle(color = lineColor), 0, txt.length)
+        }
+    }
+
+    Text(
+        text = displayText,
+        fontSize = 21.sp,
+        lineHeight = 30.sp,
+        fontWeight = FontWeight.Bold,
+        onTextLayout = { res ->
+            val cur = layoutRef
+            if (cur == null || cur.size != res.size || cur.layoutInput.text.text != res.layoutInput.text.text) {
+                layoutRef = res
+            }
+        },
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 6.dp)
+    )
+}
+
 @Composable
 fun LyricsOverlay(
     visible: Boolean,
@@ -3017,7 +3175,11 @@ fun LyricsOverlay(
     solidLite: Boolean,
     lyrics: LyricsData?,
     loading: Boolean,
+    preferredSource: String = "",
+    offsetSec: Double = 0.0,
     positionProvider: () -> Long,
+    onSelectSource: (String) -> Unit = {},
+    onOffsetChange: (Double) -> Unit = {},
     onReload: () -> Unit,
     onSeek: (Long) -> Unit,
     onClose: () -> Unit
@@ -3026,97 +3188,563 @@ fun LyricsOverlay(
         if (track == null) return@AnimatedVisibility
         val lines = lyrics?.lines.orEmpty()
         val listState = rememberLazyListState()
-        val posMs = positionProvider()
-        val activeIdx = remember(lines, posMs) {
+        var showSourcePop by remember { mutableStateOf(false) }
+        var userScrollUntilMs by remember { mutableStateOf(0L) }
+
+        LaunchedEffect(visible, track.id) {
+            if (!visible) showSourcePop = false
+            userScrollUntilMs = 0L
+        }
+        LaunchedEffect(listState.isScrollInProgress) {
+            if (listState.isScrollInProgress) {
+                userScrollUntilMs = SystemClock.elapsedRealtime() + 3500L
+            }
+        }
+
+        val prefClean = preferredSource.trim().lowercase()
+        val actualSrc = lyrics?.source?.trim()?.lowercase().orEmpty()
+        val mode = lyrics?.mode?.trim()?.lowercase().orEmpty()
+        val hasSynced = lines.isNotEmpty()
+        val isWordMode = mode == "word" && hasSynced
+        val isEmpty = !loading && lines.isEmpty() && lyrics?.plain.isNullOrBlank()
+        val isRtl = lyrics?.rtl == true
+        val offsetMs = kotlin.math.round(offsetSec * 1000.0).toLong()
+        val adjPosMs = (positionProvider() + offsetMs).coerceAtLeast(0L)
+
+        val activeIdx = remember(lines, adjPosMs) {
             var found = -1
             for (i in lines.indices) {
-                if (posMs >= lines[i].startMs - 80L) found = i else break
+                if (adjPosMs >= lines[i].startMs - 80L) found = i else break
             }
             found
         }
         LaunchedEffect(activeIdx) {
-            if (activeIdx in lines.indices) listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+            if (activeIdx in lines.indices && SystemClock.elapsedRealtime() >= userScrollUntilMs) {
+                listState.animateScrollToItem((activeIdx - 2).coerceAtLeast(0))
+            }
         }
+
+        val badgeBg = when {
+            loading -> Color(0x2938BDF8)
+            isWordMode -> Color(0x2EFB923C)
+            hasSynced -> Color(0x2938BDF8)
+            isEmpty -> Color(0x2994A3B8)
+            else -> Color(0x2938BDF8)
+        }
+        val badgeBorder = when {
+            loading -> Color(0x4D38BDF8)
+            isWordMode -> Color(0x57FB923C)
+            hasSynced -> Color(0x4D38BDF8)
+            isEmpty -> Color(0x5794A3B8)
+            else -> Color(0x4D38BDF8)
+        }
+        val badgeText = when {
+            loading -> Color(0xFFBAE6FD)
+            isWordMode -> Color(0xFFFDBA74)
+            hasSynced -> Color(0xFF7DD3FC)
+            isEmpty -> Color(0xFFCBD5E1)
+            else -> Color(0xFF7DD3FC)
+        }
+        val badgeLabel = when {
+            prefClean.isNotEmpty() -> lyrSourceLabel(prefClean).uppercase()
+            actualSrc.isNotEmpty() -> lyrSourceLabel(actualSrc).uppercase()
+            !lyrics?.sourceLabel.isNullOrBlank() -> lyrics!!.sourceLabel.uppercase()
+            loading -> "MENCARI..."
+            else -> "SUMBER"
+        }
+
         Box(modifier = Modifier.fillMaxSize()) {
             AmbientBackdropLayer(ambient = ambient, solidLite = solidLite)
-            Box(modifier = Modifier.fillMaxSize().background(Color(0x88080B14)))
-            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    CoverImage(url = track.cover, modifier = Modifier.size(44.dp))
-                    Spacer(Modifier.width(12.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(track.title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            if (!lyrics?.sourceLabel.isNullOrBlank()) "${track.artist} • ${lyrics?.sourceLabel}" else track.artist,
-                            fontSize = 12.sp,
-                            color = TidoColors.TextMuted,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                Color(0x99080B14),
+                                Color(0x7A080B14),
+                                Color(0x75080B14),
+                                Color(0xA3080B14)
+                            )
                         )
+                    )
+            )
+            Column(modifier = Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+                // Header 2 baris seperti web_player.html
+                Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(badgeBg)
+                                .border(
+                                    width = if (prefClean.isNotEmpty()) 1.2.dp else 1.dp,
+                                    color = if (prefClean.isNotEmpty()) badgeBorder.copy(alpha = 0.85f) else badgeBorder,
+                                    shape = RoundedCornerShape(999.dp)
+                                )
+                                .clickable { showSourcePop = !showSourcePop }
+                                .padding(horizontal = 11.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = badgeLabel,
+                                color = badgeText,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 0.45.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 180.dp)
+                            )
+                            Icon(
+                                TidoIcons.ChevronDown,
+                                contentDescription = "Pilih sumber lirik",
+                                tint = badgeText.copy(alpha = 0.85f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                        if (kotlin.math.abs(offsetSec) >= 0.05) {
+                            Spacer(Modifier.width(6.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0x3838BDF8))
+                                    .border(1.dp, Color(0x8838BDF8), RoundedCornerShape(999.dp))
+                                    .clickable { showSourcePop = !showSourcePop }
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                            ) {
+                                Text(
+                                    text = fmtLyrOffset(offsetSec),
+                                    color = Color(0xFFBAE6FD),
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = if (loading) 0.05f else 0.09f))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .clickable(enabled = !loading) {
+                                    showSourcePop = false
+                                    onReload()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                TidoIcons.Refresh,
+                                contentDescription = "Muat ulang lirik",
+                                tint = Color.White.copy(alpha = if (loading) 0.45f else 1f),
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(Color.White.copy(alpha = 0.09f))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), CircleShape)
+                                .clickable {
+                                    showSourcePop = false
+                                    onClose()
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                TidoIcons.Close,
+                                contentDescription = "Tutup lirik",
+                                tint = Color.White,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
                     }
-                    IconButton(onClick = onReload) { Icon(TidoIcons.Refresh, "Muat ulang lirik", tint = Color.White, modifier = Modifier.size(20.dp)) }
-                    IconButton(onClick = onClose) { Icon(TidoIcons.Close, "Tutup", tint = Color.White, modifier = Modifier.size(22.dp)) }
+                    Spacer(Modifier.height(12.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CoverImage(
+                            url = track.cover,
+                            modifier = Modifier
+                                .size(66.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(12.dp))
+                        )
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = track.title,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF8FAFC),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = track.artist,
+                                fontSize = 13.sp,
+                                color = Color.White.copy(alpha = 0.78f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (track.album.isNotBlank()) {
+                                Text(
+                                    text = track.album,
+                                    fontSize = 11.5.sp,
+                                    color = Color.White.copy(alpha = 0.52f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
+
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     when {
-                        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = Color.White) }
+                        loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    color = Color.White.copy(alpha = 0.88f),
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(28.dp)
+                                )
+                                Text(
+                                    text = "Mencari lirik (per kata & cadangan)...",
+                                    color = Color.White.copy(alpha = 0.64f),
+                                    fontSize = 13.5.sp,
+                                    textAlign = TextAlign.Center
+                                )
+                            }
+                        }
                         lines.isNotEmpty() -> {
-                            val dir = if (lyrics?.rtl == true) LayoutDirection.Rtl else LayoutDirection.Ltr
+                            val dir = if (isRtl) LayoutDirection.Rtl else LayoutDirection.Ltr
                             CompositionLocalProvider(LocalLayoutDirection provides dir) {
                                 LazyColumn(
                                     state = listState,
                                     modifier = Modifier.fillMaxSize(),
-                                    contentPadding = PaddingValues(horizontal = 24.dp, vertical = 64.dp),
-                                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                                    contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 300.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     itemsIndexed(lines, key = { i, l -> "ly_${i}_${l.startMs}" }) { i, line ->
                                         val isCur = i == activeIdx
+                                        val isPast = activeIdx >= 0 && i < activeIdx
                                         val dist = if (activeIdx < 0) 1 else abs(i - activeIdx)
-                                        val alpha = when {
-                                            isCur -> 1f
-                                            dist == 1 -> 0.56f
-                                            dist == 2 -> 0.36f
-                                            else -> 0.24f
-                                        }
-                                        val textToShow = if (isCur && line.words.isNotEmpty()) {
-                                            buildAnnotatedString {
-                                                line.words.forEachIndexed { wi, w ->
-                                                    val sung = posMs >= w.startMs - 20L
-                                                    pushStyle(SpanStyle(color = Color.White.copy(alpha = if (sung) 1f else 0.42f)))
-                                                    append(w.text)
-                                                    pop()
-                                                    if (wi != line.words.lastIndex && !w.text.endsWith(" ")) append(" ")
-                                                }
+                                        LyricLineRowText(
+                                            line = line,
+                                            isCur = isCur,
+                                            isPast = isPast,
+                                            adjPosMs = adjPosMs,
+                                            isRtl = isRtl,
+                                            dist = dist,
+                                            onClick = {
+                                                userScrollUntilMs = 0L
+                                                onSeek((line.startMs - offsetMs).coerceAtLeast(0L))
                                             }
-                                        } else {
-                                            buildAnnotatedString {
-                                                pushStyle(SpanStyle(color = Color.White.copy(alpha = alpha)))
-                                                append(line.text.ifBlank { "♪" })
-                                                pop()
-                                            }
-                                        }
-                                        Text(
-                                            text = textToShow,
-                                            fontSize = if (isCur) 24.sp else 20.sp,
-                                            lineHeight = if (isCur) 31.sp else 26.sp,
-                                            fontWeight = if (isCur) FontWeight.ExtraBold else FontWeight.Bold,
-                                            modifier = Modifier.fillMaxWidth().clickable { onSeek(line.startMs) }.padding(vertical = 2.dp)
                                         )
                                     }
                                 }
                             }
                         }
                         !lyrics?.plain.isNullOrBlank() -> {
-                            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(24.dp)) {
-                                item { Text(lyrics!!.plain, color = TidoColors.TextSecondary, fontSize = 18.sp, lineHeight = 28.sp) }
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(start = 22.dp, end = 22.dp, top = 24.dp, bottom = 140.dp)
+                            ) {
+                                item {
+                                    Text(
+                                        text = lyrics!!.plain,
+                                        color = Color.White.copy(alpha = 0.88f),
+                                        fontSize = 16.sp,
+                                        lineHeight = 27.sp
+                                    )
+                                }
                             }
                         }
-                        else -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Text("Lirik tidak tersedia untuk lagu ini.", color = TidoColors.TextMuted, fontSize = 14.sp)
+                        else -> Box(
+                            Modifier.fillMaxSize().padding(horizontal = 28.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Text(
+                                    text = if (prefClean.isNotEmpty()) {
+                                        "Lirik tidak tersedia di ${lyrSourceLabel(prefClean)}."
+                                    } else {
+                                        "Lirik tidak tersedia untuk lagu ini."
+                                    },
+                                    color = Color.White.copy(alpha = 0.72f),
+                                    fontSize = 14.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    textAlign = TextAlign.Center
+                                )
+                                Text(
+                                    text = if (prefClean.isNotEmpty()) {
+                                        "Ketuk label sumber di kiri atas untuk memilih penyedia lain atau Auto."
+                                    } else {
+                                        "Ketuk tombol muat ulang di kanan atas untuk mencoba lagi."
+                                    },
+                                    color = Color.White.copy(alpha = 0.48f),
+                                    fontSize = 12.sp,
+                                    textAlign = TextAlign.Center,
+                                    lineHeight = 17.sp
+                                )
+                            }
                         }
                     }
-                    Box(modifier = Modifier.fillMaxWidth().height(52.dp).align(Alignment.TopCenter).background(Brush.verticalGradient(listOf(Color(0xDD080B14), Color.Transparent))))
-                    Box(modifier = Modifier.fillMaxWidth().height(60.dp).align(Alignment.BottomCenter).background(Brush.verticalGradient(listOf(Color.Transparent, Color(0xE8080B14)))))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp)
+                            .align(Alignment.TopCenter)
+                            .background(Brush.verticalGradient(listOf(Color(0x8A080B14), Color.Transparent)))
+                    )
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x9E080B14))))
+                    )
+                }
+            }
+
+            if (showSourcePop) {
+                val dismissPop = remember { MutableInteractionSource() }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(interactionSource = dismissPop, indication = null) { showSourcePop = false }
+                )
+            }
+            AnimatedVisibility(
+                visible = showSourcePop,
+                enter = fadeIn(tween(130)) + scaleIn(
+                    tween(130),
+                    initialScale = 0.96f,
+                    transformOrigin = TransformOrigin(0.15f, 0f)
+                ),
+                exit = fadeOut(tween(100)) + scaleOut(
+                    tween(100),
+                    targetScale = 0.96f,
+                    transformOrigin = TransformOrigin(0.15f, 0f)
+                ),
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(start = 18.dp, top = 52.dp, end = 18.dp)
+            ) {
+                val consumePop = remember { MutableInteractionSource() }
+                Column(
+                    modifier = Modifier
+                        .widthIn(min = 248.dp, max = 288.dp)
+                        .fillMaxWidth(0.84f)
+                        .heightIn(max = 520.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xEB131A2D), Color(0xEA0B101D))))
+                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                        .clickable(interactionSource = consumePop, indication = null) {}
+                        .padding(11.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                ) {
+                    Text(
+                        text = "SUMBER LIRIK",
+                        color = Color.White.copy(alpha = 0.68f),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp
+                    )
+                    // Tombol Auto selebar penuh
+                    val autoActive = prefClean.isEmpty()
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(9.dp))
+                            .background(if (autoActive) Color(0x4738BDF8) else Color.White.copy(alpha = 0.05f))
+                            .border(
+                                1.dp,
+                                if (autoActive) Color(0x9938BDF8) else Color.White.copy(alpha = 0.12f),
+                                RoundedCornerShape(9.dp)
+                            )
+                            .clickable {
+                                showSourcePop = false
+                                onSelectSource("")
+                            }
+                            .padding(horizontal = 10.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Auto",
+                            color = Color.White.copy(alpha = 0.95f),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = if (autoActive && actualSrc.isNotEmpty()) {
+                                "Aktif: ${lyrSourceLabel(actualSrc)}"
+                            } else {
+                                "Terbaik otomatis"
+                            },
+                            color = Color.White.copy(alpha = 0.74f),
+                            fontSize = 10.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    // Grid 2 kolom 11 penyedia
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        TIDO_LYRIC_SOURCES.chunked(2).forEach { pair ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                pair.forEach { src ->
+                                    val isActive = prefClean == src.id
+                                    val isCurrent = prefClean.isEmpty() && actualSrc == src.id
+                                    Row(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clip(RoundedCornerShape(9.dp))
+                                            .background(
+                                                when {
+                                                    isActive -> Color(0x4738BDF8)
+                                                    else -> Color.White.copy(alpha = 0.04f)
+                                                }
+                                            )
+                                            .border(
+                                                1.dp,
+                                                when {
+                                                    isActive -> Color(0x9938BDF8)
+                                                    isCurrent -> Color(0x8038BDF8)
+                                                    else -> Color.White.copy(alpha = 0.12f)
+                                                },
+                                                RoundedCornerShape(9.dp)
+                                            )
+                                            .clickable {
+                                                showSourcePop = false
+                                                onSelectSource(src.id)
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = src.label,
+                                            color = if (isActive) Color.White else Color.White.copy(alpha = 0.92f),
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f, fill = false)
+                                        )
+                                        if (isCurrent) {
+                                            Text(
+                                                text = " •",
+                                                color = Color(0xFF7DD3FC),
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                                if (pair.size == 1) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.12f), thickness = 1.dp)
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "GESER WAKTU",
+                            color = Color.White.copy(alpha = 0.68f),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp
+                        )
+                        val nonzero = kotlin.math.abs(offsetSec) >= 0.05
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (nonzero) Color(0x4738BDF8) else Color.White.copy(alpha = 0.06f))
+                                .border(
+                                    1.dp,
+                                    if (nonzero) Color(0x9438BDF8) else Color.White.copy(alpha = 0.14f),
+                                    RoundedCornerShape(999.dp)
+                                )
+                                .clickable { onOffsetChange(0.0) }
+                                .padding(horizontal = 8.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = fmtLyrOffset(offsetSec),
+                                color = if (nonzero) Color(0xFFBAE6FD) else Color.White.copy(alpha = 0.90f),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                    Text(
+                        text = if (hasSynced) {
+                            "Lirik telat → +  •  Lirik duluan → −"
+                        } else {
+                            "Tidak aktif untuk lirik teks polos"
+                        },
+                        color = Color.White.copy(alpha = 0.64f),
+                        fontSize = 10.5.sp,
+                        lineHeight = 14.sp
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                        TIDO_LYRIC_OFFSET_STEPS.chunked(3).forEach { rowSteps ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                rowSteps.forEach { st ->
+                                    val lbl = (if (st > 0) "+" else "") + String.format(java.util.Locale.US, "%.1f", st)
+                                    Box(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(34.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(Color.White.copy(alpha = if (hasSynced) 0.06f else 0.03f))
+                                            .border(
+                                                1.dp,
+                                                Color.White.copy(alpha = if (hasSynced) 0.14f else 0.07f),
+                                                RoundedCornerShape(8.dp)
+                                            )
+                                            .clickable(enabled = hasSynced) { onOffsetChange(offsetSec + st) },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = lbl,
+                                            color = Color.White.copy(alpha = if (hasSynced) 0.94f else 0.42f),
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -380,9 +380,65 @@ private fun TidoAppRoot(
 
     var showFullPlayer by remember { mutableStateOf(false) }
     var showLyrics by remember { mutableStateOf(false) }
+    val lyrContext = LocalContext.current
+    val lyrPrefs = remember(lyrContext) {
+        lyrContext.applicationContext.getSharedPreferences("tido_native_prefs", Context.MODE_PRIVATE)
+    }
+    fun readLyrMap(key: String): org.json.JSONObject =
+        try {
+            val raw = lyrPrefs.getString(key, null)
+            if (raw.isNullOrBlank()) org.json.JSONObject() else org.json.JSONObject(raw)
+        } catch (_: Exception) {
+            org.json.JSONObject()
+        }
+    fun writeLyrMap(key: String, obj: org.json.JSONObject) {
+        val keys = ArrayList<String>()
+        val it = obj.keys()
+        while (it.hasNext()) keys.add(it.next())
+        if (keys.size > 300) {
+            for (i in 0 until keys.size - 300) obj.remove(keys[i])
+        }
+        lyrPrefs.edit().putString(key, obj.toString()).apply()
+    }
+    fun readLyrSrc(tid: String): String {
+        if (tid.isBlank()) return ""
+        return readLyrMap("tido_lyr_src_v1").optString(tid, "").trim().lowercase()
+    }
+    fun writeLyrSrc(tid: String, src: String) {
+        if (tid.isBlank()) return
+        val map = readLyrMap("tido_lyr_src_v1")
+        val clean = src.trim().lowercase()
+        if (clean.isEmpty()) map.remove(tid) else map.put(tid, clean)
+        writeLyrMap("tido_lyr_src_v1", map)
+    }
+    fun clampLyrOff(v: Double): Double {
+        if (!v.isFinite()) return 0.0
+        val n = (kotlin.math.round(v * 10.0) / 10.0).coerceIn(-15.0, 15.0)
+        return if (kotlin.math.abs(n) < 0.05) 0.0 else n
+    }
+    fun readLyrOff(tid: String, srcKey: String): Double {
+        if (tid.isBlank() || srcKey.isBlank()) return 0.0
+        return clampLyrOff(readLyrMap("tido_lyr_off_v1").optDouble("$tid|$srcKey", 0.0))
+    }
+    fun writeLyrOff(tid: String, srcKey: String, valSec: Double): Double {
+        if (tid.isBlank() || srcKey.isBlank()) return 0.0
+        val v = clampLyrOff(valSec)
+        val map = readLyrMap("tido_lyr_off_v1")
+        val k = "$tid|$srcKey"
+        if (v == 0.0) map.remove(k) else map.put(k, v)
+        writeLyrMap("tido_lyr_off_v1", map)
+        return v
+    }
     var lyricsData by remember { mutableStateOf<LyricsData?>(null) }
     var lyricsLoading by remember { mutableStateOf(false) }
     var lyricsForTrackId by remember { mutableStateOf("") }
+    var lyricsForSource by remember { mutableStateOf("") }
+    var lyricsPrefSource by remember { mutableStateOf("") }
+    var lyricsOffsetSec by remember { mutableStateOf(0.0) }
+    var lyricsReqSeq by remember { mutableStateOf(0) }
+    fun activeLyrOffSrcKey(): String =
+        lyricsData?.source?.trim()?.lowercase()?.ifBlank { lyricsPrefSource }?.ifBlank { "auto" }
+            ?: lyricsPrefSource.ifBlank { "auto" }
 
     var showQueueSheet by remember { mutableStateOf(false) }
     var showQualitySheet by remember { mutableStateOf(false) }
@@ -464,21 +520,43 @@ private fun TidoAppRoot(
         }
     }
 
-    fun loadLyrics(force: Boolean = false) {
+    fun loadLyrics(force: Boolean = false, overrideSource: String? = null, bypassLocal: Boolean = false) {
         val tr = pState.currentTrack ?: return
-        if (!force && lyricsForTrackId == tr.id && lyricsData != null) return
-        lyricsLoading = true
+        val pref = (overrideSource ?: readLyrSrc(tr.id)).trim().lowercase()
+        val trackChanged = lyricsForTrackId != tr.id
+        if (!force && !bypassLocal && !trackChanged && lyricsForSource == pref && lyricsData != null) {
+            lyricsPrefSource = pref
+            lyricsOffsetSec = readLyrOff(tr.id, activeLyrOffSrcKey())
+            return
+        }
+        val seq = lyricsReqSeq + 1
+        lyricsReqSeq = seq
+        lyricsPrefSource = pref
+        if (trackChanged) lyricsData = null
         lyricsForTrackId = tr.id
+        lyricsForSource = pref
+        lyricsOffsetSec = readLyrOff(tr.id, pref.ifBlank { "auto" })
+        lyricsLoading = true
         scope.launch {
-            when (val r = api.fetchLyrics(tr, force)) {
-                is ApiResult.Success -> lyricsData = r.data
+            when (val r = api.fetchLyrics(tr, force, pref)) {
+                is ApiResult.Success -> {
+                    if (seq != lyricsReqSeq) return@launch
+                    lyricsData = r.data
+                    val resolvedKey = r.data.source.trim().lowercase().ifBlank { pref }.ifBlank { "auto" }
+                    lyricsOffsetSec = readLyrOff(tr.id, resolvedKey)
+                }
                 is ApiResult.Error -> {
+                    if (seq != lyricsReqSeq) return@launch
                     lyricsData = LyricsData(ok = false, trackId = tr.id, mode = "none")
+                    lyricsOffsetSec = readLyrOff(tr.id, pref.ifBlank { "auto" })
                     onToast(r.message)
                 }
-                is ApiResult.Unauthorized -> onLogout()
+                is ApiResult.Unauthorized -> {
+                    if (seq != lyricsReqSeq) return@launch
+                    onLogout()
+                }
             }
-            lyricsLoading = false
+            if (seq == lyricsReqSeq) lyricsLoading = false
         }
     }
 
@@ -790,8 +868,23 @@ private fun TidoAppRoot(
             solidLite = solidLite,
             lyrics = lyricsData,
             loading = lyricsLoading,
+            preferredSource = lyricsPrefSource,
+            offsetSec = lyricsOffsetSec,
             positionProvider = { player.positionMsState.longValue },
-            onReload = { loadLyrics(force = true) },
+            onSelectSource = { chosen ->
+                val tr = pState.currentTrack ?: return@LyricsOverlay
+                val clean = chosen.trim().lowercase()
+                val prevPref = readLyrSrc(tr.id)
+                val needFresh = (clean == prevPref && lyricsData?.mode != "word")
+                writeLyrSrc(tr.id, clean)
+                lyricsPrefSource = clean
+                loadLyrics(force = needFresh, overrideSource = clean, bypassLocal = true)
+            },
+            onOffsetChange = { nextSec ->
+                val tr = pState.currentTrack ?: return@LyricsOverlay
+                lyricsOffsetSec = writeLyrOff(tr.id, activeLyrOffSrcKey(), nextSec)
+            },
+            onReload = { loadLyrics(force = true, overrideSource = lyricsPrefSource, bypassLocal = true) },
             onSeek = { player.seekToMs(it) },
             onClose = { showLyrics = false }
         )
