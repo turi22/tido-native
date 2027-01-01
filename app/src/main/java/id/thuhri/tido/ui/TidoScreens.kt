@@ -134,6 +134,13 @@ import kotlinx.coroutines.launch
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.ui.draw.blur
 import androidx.compose.foundation.layout.widthIn
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import id.thuhri.tido.data.MotionCoverData
+import id.thuhri.tido.data.MotionPaletteData
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
@@ -1370,7 +1377,10 @@ fun FullPlayerOverlay(
     onSelectQueueIndex: (Int) -> Unit = {},
     onToggleAutoplayRadio: () -> Unit = {},
     onAddTrackToPlaylist: ((TrackItem) -> Unit)? = null,
-    onSelectQuality: ((AudioQualityOption) -> Unit)? = null
+    onSelectQuality: ((AudioQualityOption) -> Unit)? = null,
+    onFetchMotionCover: (suspend (source: String, track: TrackItem) -> MotionCoverData?)? = null,
+    onFetchMotionPalette: (suspend (rawUrl: String) -> MotionPaletteData?)? = null,
+    motionRequestHeaders: ((playbackUrl: String) -> Map<String, String>)? = null
 ) {
     AnimatedVisibility(
         visible = visible && state.currentTrack != null,
@@ -1378,9 +1388,6 @@ fun FullPlayerOverlay(
         exit = slideOutVertically(tween(220)) { it } + fadeOut(tween(160))
     ) {
         val track = state.currentTrack ?: return@AnimatedVisibility
-        val accent = remember(state.ambient) { eqAccentColor(state.ambient) }
-        val accentSoft = remember(state.ambient) { fpAccentSoftColor(state.ambient) }
-        val accentFg = remember(state.ambient) { fpAccentFgColor(state.ambient) }
         val fpCtx = androidx.compose.ui.platform.LocalContext.current
         val fpPrefs = remember(fpCtx) { fpCtx.getSharedPreferences("tido_ui", android.content.Context.MODE_PRIVATE) }
         var stripMode by remember { mutableStateOf(fpPrefs.getString("fp_strip_mode", "lyrics") ?: "lyrics") }
@@ -1402,6 +1409,126 @@ fun FullPlayerOverlay(
             fpPrefs.edit().putString("fp_strip_mode", safe).apply()
         }
         val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+
+        // Sampul animasi (default OFF) + palet/ambient frame pertama
+        val lifecycleOwner = LocalLifecycleOwner.current
+        var isResumed by remember { mutableStateOf(true) }
+        DisposableEffect(lifecycleOwner) {
+            isResumed = lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            val obs = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_RESUME -> isResumed = true
+                    Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> isResumed = false
+                    else -> Unit
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(obs)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(obs) }
+        }
+
+        val motionSource = remember(motionMode) {
+            when (motionMode.uppercase()) {
+                "TIDAL" -> "tidal"
+                "APPLE" -> "apple"
+                else -> "off"
+            }
+        }
+        val motionKey = remember(motionSource, track.id, track.title, track.artist, track.album) {
+            if (motionSource == "off") "" else "$motionSource|${track.id}|${track.title}|${track.artist}|${track.album}"
+        }
+        val motionCoverCache = remember { HashMap<String, MotionCoverData>() }
+        val motionFailAt = remember { HashMap<String, Long>() }
+        val motionPaletteCache = remember {
+            object : LinkedHashMap<String, AmbientBackdrop>(16, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AmbientBackdrop>?): Boolean = size > 12
+            }
+        }
+        val motionPaletteFailAt = remember { HashMap<String, Long>() }
+
+        var motionCoverEntry by remember { mutableStateOf<Pair<String, MotionCoverData>?>(null) }
+        var motionPlayingFrameKey by remember { mutableStateOf("") }
+        var motionAmbientEntry by remember { mutableStateOf<Pair<String, AmbientBackdrop>?>(null) }
+
+        val canRunMotion = visible && isResumed && state.isPlaying && pagerState.currentPage == 0 &&
+            motionSource != "off" && onFetchMotionCover != null
+
+        LaunchedEffect(motionKey, canRunMotion, onFetchMotionCover) {
+            if (motionSource == "off" || motionKey.isEmpty()) {
+                motionCoverEntry = null
+                motionPlayingFrameKey = ""
+                motionAmbientEntry = null
+                return@LaunchedEffect
+            }
+            val cached = motionCoverCache[motionKey]
+            if (cached != null) {
+                motionCoverEntry = motionKey to cached
+                return@LaunchedEffect
+            }
+            if (!canRunMotion) return@LaunchedEffect
+            val lastFail = motionFailAt[motionKey] ?: 0L
+            if (System.currentTimeMillis() - lastFail < 60_000L) return@LaunchedEffect
+
+            val fetched = onFetchMotionCover?.invoke(motionSource, track)
+            if (fetched == null || fetched.url.isBlank()) {
+                motionFailAt[motionKey] = System.currentTimeMillis()
+                if (motionCoverEntry?.first == motionKey) motionCoverEntry = null
+                return@LaunchedEffect
+            }
+            motionFailAt.remove(motionKey)
+            if (motionCoverCache.size > 64) motionCoverCache.clear()
+            motionCoverCache[motionKey] = fetched
+            motionCoverEntry = motionKey to fetched
+        }
+
+        val activeMotionTarget = remember(motionCoverEntry, motionKey) {
+            motionCoverEntry
+                ?.takeIf { it.first == motionKey && it.second.url.isNotBlank() }
+                ?.let { toMotionPlaybackUrl(it.second.url, it.second.type) }
+        }
+        val shouldPlayMotionNow = canRunMotion && activeMotionTarget != null
+        val motionFrameShowing = shouldPlayMotionNow && motionPlayingFrameKey == motionKey
+
+        LaunchedEffect(motionKey, activeMotionTarget?.rawUrl, motionFrameShowing, onFetchMotionPalette) {
+            val target = activeMotionTarget
+            if (!motionFrameShowing || target == null) {
+                if (motionAmbientEntry != null) motionAmbientEntry = null
+                return@LaunchedEffect
+            }
+            val cachedAmb = motionPaletteCache[target.rawUrl]
+            if (cachedAmb != null) {
+                motionAmbientEntry = target.rawUrl to cachedAmb
+                return@LaunchedEffect
+            }
+            val fetcher = onFetchMotionPalette ?: return@LaunchedEffect
+            val lastFail = motionPaletteFailAt[target.rawUrl] ?: 0L
+            if (System.currentTimeMillis() - lastFail < 60_000L) return@LaunchedEffect
+
+            val pal = fetcher(target.rawUrl)
+            if (pal == null || !pal.ok) {
+                motionPaletteFailAt[target.rawUrl] = System.currentTimeMillis()
+                return@LaunchedEffect
+            }
+            val built = withContext(Dispatchers.Default) {
+                decodeMotionPosterAmbient(pal, fallbackAmbient = state.ambient)
+            }
+            if (built != null) {
+                motionPaletteFailAt.remove(target.rawUrl)
+                motionPaletteCache[target.rawUrl] = built
+                motionAmbientEntry = target.rawUrl to built
+            } else {
+                motionPaletteFailAt[target.rawUrl] = System.currentTimeMillis()
+            }
+        }
+
+        val effectiveAmbient = if (motionFrameShowing && activeMotionTarget != null) {
+            motionAmbientEntry?.takeIf { it.first == activeMotionTarget.rawUrl }?.second ?: state.ambient
+        } else {
+            state.ambient
+        }
+
+        val accent = remember(effectiveAmbient) { eqAccentColor(effectiveAmbient) }
+        val accentSoft = remember(effectiveAmbient) { fpAccentSoftColor(effectiveAmbient) }
+        val accentFg = remember(effectiveAmbient) { fpAccentFgColor(effectiveAmbient) }
         val fpScope = rememberCoroutineScope()
         val queueDimProgress = (pagerState.currentPage + pagerState.currentPageOffsetFraction).coerceIn(0f, 1f)
         val accentDark = remember(accent) {
@@ -1425,7 +1552,7 @@ fun FullPlayerOverlay(
                     .fillMaxSize()
                     .then(if (blurFpBg) Modifier.blur(16.dp) else Modifier)
             ) {
-            AmbientBackdropLayer(ambient = state.ambient, solidLite = solidLite)
+            AmbientBackdropLayer(ambient = effectiveAmbient, solidLite = solidLite)
             if (queueDimProgress > 0.005f) {
                 Box(
                     modifier = Modifier
@@ -1641,10 +1768,32 @@ fun FullPlayerOverlay(
                         .aspectRatio(1.08f),
                     accentColor = accent
                 ) {
-                    CoverImage(
-                        url = track.cover,
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        CoverImage(
+                            url = track.cover,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        val curTarget = activeMotionTarget
+                        if (motionSource != "off" && curTarget != null) {
+                            MotionCoverVideoLayer(
+                                target = curTarget,
+                                playNow = shouldPlayMotionNow,
+                                requestHeadersProvider = motionRequestHeaders,
+                                onPlayingFrameChanged = { playing ->
+                                    motionPlayingFrameKey = if (playing) motionKey else {
+                                        if (motionPlayingFrameKey == motionKey) "" else motionPlayingFrameKey
+                                    }
+                                },
+                                onError = {
+                                    motionFailAt[motionKey] = System.currentTimeMillis()
+                                    if (motionCoverEntry?.first == motionKey) motionCoverEntry = null
+                                    if (motionPlayingFrameKey == motionKey) motionPlayingFrameKey = ""
+                                    if (motionAmbientEntry?.first == curTarget.rawUrl) motionAmbientEntry = null
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        }
+                    }
                 }
 
                 Spacer(Modifier.weight(0.28f))

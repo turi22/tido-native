@@ -16,6 +16,7 @@ import java.net.URLDecoder
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 class TidoApiClient(context: Context) {
     private val appCtx = context.applicationContext
@@ -414,6 +415,82 @@ class TidoApiClient(context: Context) {
                 is ApiResult.Error -> r
             }
         }
+
+    suspend fun fetchMotionCover(source: String, track: TrackItem): ApiResult<MotionCoverData> =
+        withContext(Dispatchers.IO) {
+            val encSource = URLEncoder.encode(source.trim().lowercase(), "UTF-8")
+            val encTid = URLEncoder.encode(track.id.trim(), "UTF-8")
+            val encTitle = URLEncoder.encode(track.title.trim(), "UTF-8")
+            val encArtist = URLEncoder.encode(track.artist.trim(), "UTF-8")
+            val encAlbum = URLEncoder.encode(track.album.trim(), "UTF-8")
+            val path = "/api/web/motion_cover?source=$encSource&track_id=$encTid&title=$encTitle&artist=$encArtist&album=$encAlbum"
+            when (val r = execJson("GET", path, null)) {
+                is ApiResult.Success -> {
+                    val o = r.data
+                    ApiResult.Success(
+                        MotionCoverData(
+                            url = o.optString("url", "").trim(),
+                            type = o.optString("type", "").trim(),
+                            source = o.optString("source", source).trim()
+                        )
+                    )
+                }
+                is ApiResult.Unauthorized -> r
+                is ApiResult.Error -> r
+            }
+        }
+
+    suspend fun fetchMotionPalette(rawMotionUrl: String): ApiResult<MotionPaletteData> =
+        withContext(Dispatchers.IO) {
+            val encUrl = URLEncoder.encode(rawMotionUrl.trim(), "UTF-8")
+            when (val r = execJson("GET", "/api/web/motion_palette?url=$encUrl", null)) {
+                is ApiResult.Success -> {
+                    val o = r.data
+                    val ok = o.optBoolean("ok", false)
+                    val frames = o.optJSONArray("frames")
+                    val fr = if (ok && frames != null && frames.length() > 0) frames.optJSONObject(0) else null
+                    if (!ok || fr == null) {
+                        ApiResult.Success(MotionPaletteData(ok = false))
+                    } else {
+                        val rawPoster = o.optString("poster", "").trim()
+                        val poster = if (rawPoster.startsWith("data:image/", ignoreCase = true)) {
+                            rawPoster
+                        } else {
+                            fr.optString("amb", "").trim()
+                        }
+                        ApiResult.Success(
+                            MotionPaletteData(
+                                ok = true,
+                                mono = fr.optBoolean("mono", false),
+                                accentHex = fr.optString("accent", "").trim(),
+                                rgb = fr.optString("rgb", "").trim(),
+                                softHex = fr.optString("soft", "").trim(),
+                                fgHex = fr.optString("fg", "").trim(),
+                                posterDataUrl = poster
+                            )
+                        )
+                    }
+                }
+                is ApiResult.Unauthorized -> r
+                is ApiResult.Error -> r
+            }
+        }
+
+    fun motionRequestHeaders(playbackUrl: String): Map<String, String> {
+        val headers = LinkedHashMap<String, String>()
+        headers["User-Agent"] = USER_AGENT
+        if (playbackUrl.startsWith(BASE_URL)) {
+            val baseHttpUrl = "$BASE_URL/".toHttpUrlOrNull()
+            if (baseHttpUrl != null) {
+                val cookie = cookieJar.loadForRequest(baseHttpUrl)
+                    .joinToString("; ") { "${it.name}=${it.value}" }
+                if (cookie.isNotBlank()) {
+                    headers["Cookie"] = cookie
+                }
+            }
+        }
+        return headers
+    }
 
     suspend fun fetchCoverBitmap(url: String, targetPx: Int = 128): Bitmap? = withContext(Dispatchers.IO) {
         val resolved = resolveUrl(url)

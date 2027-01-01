@@ -733,6 +733,21 @@ private fun TidoAppRoot(
             onOpenQueue = { showQueueSheet = true },
             onOpenQuality = { showQualitySheet = true },
             onSelectQuality = { q -> player.setQuality(q) },
+            onFetchMotionCover = { source, tr ->
+                when (val r = api.fetchMotionCover(source, tr)) {
+                    is ApiResult.Success -> r.data
+                    is ApiResult.Unauthorized -> { onLogout(); null }
+                    is ApiResult.Error -> null
+                }
+            },
+            onFetchMotionPalette = { rawUrl ->
+                when (val r = api.fetchMotionPalette(rawUrl)) {
+                    is ApiResult.Success -> r.data
+                    is ApiResult.Unauthorized -> { onLogout(); null }
+                    is ApiResult.Error -> null
+                }
+            },
+            motionRequestHeaders = { url -> api.motionRequestHeaders(url) },
             onStartRadio = {
                 val tid = pState.currentTrack?.id
                 if (tid != null) {

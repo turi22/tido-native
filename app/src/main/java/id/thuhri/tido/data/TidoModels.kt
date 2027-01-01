@@ -163,3 +163,19 @@ sealed class ApiResult<out T> {
     data class Unauthorized(val message: String = "Sesi berakhir, silakan login ulang") : ApiResult<Nothing>()
     data class Error(val message: String, val code: Int = 0) : ApiResult<Nothing>()
 }
+
+data class MotionCoverData(
+    val url: String = "",
+    val type: String = "",
+    val source: String = ""
+)
+
+data class MotionPaletteData(
+    val ok: Boolean = false,
+    val mono: Boolean = false,
+    val accentHex: String = "",
+    val rgb: String = "",
+    val softHex: String = "",
+    val fgHex: String = "",
+    val posterDataUrl: String = ""
+)
