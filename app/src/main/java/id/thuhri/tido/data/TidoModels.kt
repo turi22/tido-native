@@ -138,7 +138,8 @@ data class StreamData(
 data class LyricWord(
     val text: String,
     val startMs: Long,
-    val endMs: Long
+    val endMs: Long,
+    val spaceAfter: Boolean = true
 )
 
 data class LyricLine(

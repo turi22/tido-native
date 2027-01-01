@@ -150,6 +150,11 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.text.TextLayoutResult
 import id.thuhri.tido.data.LyricLine
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.unit.TextUnit
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
@@ -2334,6 +2339,8 @@ private fun FpLyricsVizStrip(
         found
     }
 
+    val smoothMiniPos = rememberSmoothLyricPosMs(posMs)
+
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(10.dp))
@@ -2358,22 +2365,20 @@ private fun FpLyricsVizStrip(
                         if (activeIdx >= 0) {
                             val cur = lines[activeIdx]
                             if (cur.words.isNotEmpty()) {
-                                val lit = buildAnnotatedString {
-                                    cur.words.forEachIndexed { wi, w ->
-                                        val col = if (posMs >= w.startMs - 40L) Color.White else Color.White.copy(alpha = 0.48f)
-                                        withStyle(SpanStyle(color = col)) {
-                                            append(w.text)
-                                            val needsSpace = wi < cur.words.lastIndex && !w.text.endsWith("-") && !w.text.endsWith("–") && !cur.words[wi + 1].text.startsWith("-") && !cur.words[wi + 1].text.startsWith("–")
-                                            if (needsSpace) append(" ")
-                                        }
-                                    }
-                                }
-                                Text(
-                                    lit,
+                                val miniRender = remember(cur.text, cur.words) { buildLyricLineRenderData(cur) }
+                                WipeLyricText(
+                                    renderData = miniRender,
+                                    wipeActive = true,
+                                    posProvider = { smoothMiniPos.value },
+                                    isRtl = dir == LayoutDirection.Rtl,
+                                    dimColor = Color.White.copy(alpha = 0.44f),
+                                    fullColor = Color.White,
                                     fontSize = 15.sp,
+                                    lineHeight = 20.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth()
                                 )
                             } else {
                                 Text(
@@ -3066,55 +3071,307 @@ private fun buildLyricLineRenderData(line: LyricLine): LyricLineRenderData {
     if (line.words.isEmpty()) {
         return LyricLineRenderData(line.text.ifBlank { "♪" }, emptyList())
     }
-    // Gabungkan suku kata berdekatan yang tidak dipisah spasi (mis. "Na" + "mun" -> "Namun")
+    val lineTxt = line.text.trim()
+    val useSpFlag = line.words.size <= 1 || !lineTxt.contains(' ') ||
+        line.words.dropLast(1).any { it.spaceAfter }
+
     val sb = StringBuilder()
     val spans = ArrayList<LyricWordSpan>(line.words.size)
-    var curText = StringBuilder()
-    var curStart = line.words.first().startMs
-    var curEnd = line.words.first().endMs
-
-    fun flushToken(addSpaceAfter: Boolean) {
-        val tok = curText.toString().trim()
-        if (tok.isNotEmpty()) {
-            val sIdx = sb.length
-            sb.append(tok)
-            val eIdx = sb.length
-            spans.add(LyricWordSpan(tok, curStart, curEnd.coerceAtLeast(curStart + 60L), sIdx, eIdx))
-            if (addSpaceAfter) sb.append(' ')
-        }
-        curText = StringBuilder()
-    }
+    var searchCursor = 0
 
     line.words.forEachIndexed { idx, w ->
         val wt = w.text.trim()
         if (wt.isEmpty()) return@forEachIndexed
-        if (curText.isEmpty()) {
-            curStart = w.startMs
-            curEnd = w.endMs
-        } else {
-            curEnd = maxOf(curEnd, w.endMs)
-        }
-        curText.append(wt)
         val isLast = idx == line.words.lastIndex
-        val endsHyphen = wt.endsWith("-") || wt.endsWith("–")
-        val nextStartsHyphen = !isLast && (
-            line.words[idx + 1].text.trimStart().startsWith("-") ||
-            line.words[idx + 1].text.trimStart().startsWith("–")
-        )
-        val gapMs = if (!isLast) (line.words[idx + 1].startMs - w.endMs) else 0L
-        val boundary = isLast || endsHyphen || nextStartsHyphen || gapMs >= 90L
-        if (boundary) {
-            flushToken(addSpaceAfter = !isLast && !endsHyphen && !nextStartsHyphen)
+
+        if (!useSpFlag && idx > 0) {
+            val found = lineTxt.indexOf(wt, startIndex = searchCursor, ignoreCase = true)
+            if (found >= 0) {
+                if (found > searchCursor && lineTxt.substring(searchCursor, found).any { it.isWhitespace() }) {
+                    sb.append(' ')
+                }
+                searchCursor = found + wt.length
+            }
+        } else if (!useSpFlag && idx == 0) {
+            val found = lineTxt.indexOf(wt, startIndex = 0, ignoreCase = true)
+            if (found >= 0) searchCursor = found + wt.length
+        }
+
+        val sIdx = sb.length
+        sb.append(wt)
+        val eIdx = sb.length
+        spans.add(LyricWordSpan(wt, w.startMs, w.endMs.coerceAtLeast(w.startMs + 40L), sIdx, eIdx))
+        if (useSpFlag && !isLast && w.spaceAfter) {
+            sb.append(' ')
         }
     }
-    if (curText.isNotEmpty()) flushToken(addSpaceAfter = false)
 
     val built = sb.toString().trim()
     if (built.isEmpty()) {
-        val fb = line.text.ifBlank { "♪" }
-        return LyricLineRenderData(fb, emptyList())
+        return LyricLineRenderData(line.text.ifBlank { "♪" }, emptyList())
     }
     return LyricLineRenderData(built, spans)
+}
+
+@Composable
+private fun rememberSmoothLyricPosMs(rawPosMs: Long): androidx.compose.runtime.State<Long> {
+    val state = remember { mutableStateOf(rawPosMs) }
+    val anchorPos = remember { mutableStateOf(rawPosMs) }
+    val anchorWallMs = remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    val lastPollWallMs = remember { mutableStateOf(SystemClock.elapsedRealtime()) }
+    val pollIntervalMs = remember { mutableStateOf(200L) }
+    val advancing = remember { mutableStateOf(false) }
+
+    LaunchedEffect(rawPosMs) {
+        val now = SystemClock.elapsedRealtime()
+        val delta = rawPosMs - anchorPos.value
+        val wallDelta = (now - lastPollWallMs.value).coerceAtLeast(1L)
+        if (delta < -60L || delta > 1500L) {
+            advancing.value = false
+            anchorPos.value = rawPosMs
+            anchorWallMs.value = now
+            lastPollWallMs.value = now
+            state.value = rawPosMs
+        } else if (delta > 0L) {
+            pollIntervalMs.value = wallDelta.coerceIn(40L, 450L)
+            advancing.value = true
+            anchorPos.value = rawPosMs
+            anchorWallMs.value = now
+            lastPollWallMs.value = now
+            if (rawPosMs > state.value || (state.value - rawPosMs) > 80L) {
+                state.value = rawPosMs
+            }
+        } else {
+            lastPollWallMs.value = now
+        }
+    }
+
+    LaunchedEffect(advancing.value) {
+        if (!advancing.value) return@LaunchedEffect
+        while (advancing.value) {
+            withFrameNanos {
+                val now = SystemClock.elapsedRealtime()
+                val sincePoll = now - lastPollWallMs.value
+                val maxExtrap = (pollIntervalMs.value * 1.4f).toLong().coerceIn(100L, 500L)
+                if (sincePoll > maxExtrap + 180L) {
+                    advancing.value = false
+                    state.value = anchorPos.value
+                } else {
+                    val elapsed = (now - anchorWallMs.value).coerceIn(0L, maxExtrap)
+                    val next = anchorPos.value + elapsed
+                    if (next > state.value) state.value = next
+                }
+            }
+        }
+    }
+
+    return state
+}
+
+@Composable
+private fun WipeLyricText(
+    renderData: LyricLineRenderData,
+    wipeActive: Boolean,
+    posProvider: () -> Long,
+    isRtl: Boolean,
+    dimColor: Color,
+    fullColor: Color,
+    fontSize: TextUnit,
+    lineHeight: TextUnit,
+    fontWeight: FontWeight,
+    maxLines: Int = Int.MAX_VALUE,
+    overflow: TextOverflow = TextOverflow.Clip,
+    modifier: Modifier = Modifier
+) {
+    var layoutRef by remember(renderData.text) { mutableStateOf<TextLayoutResult?>(null) }
+
+    Box(modifier = modifier) {
+        // Lapis 1: dasar redup konstan (tidak pernah berubah/berkedip)
+        Text(
+            text = renderData.text,
+            fontSize = fontSize,
+            lineHeight = lineHeight,
+            fontWeight = fontWeight,
+            color = dimColor,
+            maxLines = maxLines,
+            overflow = overflow,
+            onTextLayout = { res ->
+                val cur = layoutRef
+                if (cur == null || cur.size != res.size || cur.layoutInput.text.text != res.layoutInput.text.text) {
+                    layoutRef = res
+                }
+            },
+            modifier = Modifier.fillMaxWidth()
+        )
+        // Lapis 2: teks terang putih yang disapu mulus dengan mask DstOut per baris visual
+        if (wipeActive && renderData.spans.isNotEmpty()) {
+            Text(
+                text = renderData.text,
+                fontSize = fontSize,
+                lineHeight = lineHeight,
+                fontWeight = fontWeight,
+                color = fullColor,
+                maxLines = maxLines,
+                overflow = overflow,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                    .drawWithContent {
+                        val layout = layoutRef
+                        if (layout == null || layout.layoutInput.text.text != renderData.text) {
+                            return@drawWithContent
+                        }
+                        val pos = posProvider()
+                        val firstStart = renderData.spans.first().startMs
+                        val lastEnd = renderData.spans.last().endMs
+                        if (pos <= firstStart) {
+                            return@drawWithContent
+                        }
+                        drawContent()
+                        if (pos >= lastEnd) {
+                            return@drawWithContent
+                        }
+
+                        val textLen = renderData.text.length
+                        val lineCount = layout.lineCount
+                        val maxFeatherPx = 11.dp.toPx()
+
+                        for (lineIdx in 0 until lineCount) {
+                            val lineStartChar = layout.getLineStart(lineIdx)
+                            val lineEndChar = layout.getLineEnd(lineIdx, visibleEnd = true)
+                            val rectTop = if (lineIdx == 0) 0f else layout.getLineTop(lineIdx)
+                            val rectBottom = if (lineIdx == lineCount - 1) size.height else layout.getLineTop(lineIdx + 1)
+                            val rectHeight = (rectBottom - rectTop).coerceAtLeast(0f)
+                            if (rectHeight <= 0f) continue
+
+                            var hasAny = false
+                            var allDone = true
+                            var anyStarted = false
+                            var foundCut = false
+                            var fadeStart = 0f
+                            var fadeEnd = 1f
+
+                            for (sp in renderData.spans) {
+                                if (sp.endIdx <= lineStartChar || sp.startIdx >= lineEndChar) continue
+                                hasAny = true
+                                val sChar = maxOf(sp.startIdx, lineStartChar).coerceIn(0, textLen - 1)
+                                val eChar = (minOf(sp.endIdx, lineEndChar) - 1).coerceIn(sChar, textLen - 1)
+
+                                val bStart = layout.getBoundingBox(sChar)
+                                val bEnd = layout.getBoundingBox(eChar)
+                                val tokLeft = minOf(bStart.left, bEnd.left)
+                                val tokRight = maxOf(bStart.right, bEnd.right)
+                                val tokWidth = (tokRight - tokLeft).coerceAtLeast(1f)
+
+                                if (pos >= sp.endMs) {
+                                    anyStarted = true
+                                    if (!foundCut) {
+                                        if (!isRtl) {
+                                            fadeStart = tokRight
+                                            fadeEnd = tokRight + 0.5f
+                                        } else {
+                                            fadeStart = tokLeft - 0.5f
+                                            fadeEnd = tokLeft
+                                        }
+                                    }
+                                } else if (pos <= sp.startMs) {
+                                    allDone = false
+                                    if (!foundCut) {
+                                        if (!anyStarted) {
+                                            if (!isRtl) {
+                                                fadeStart = tokLeft - 0.5f
+                                                fadeEnd = tokLeft
+                                            } else {
+                                                fadeStart = tokRight
+                                                fadeEnd = tokRight + 0.5f
+                                            }
+                                        }
+                                        foundCut = true
+                                    }
+                                } else {
+                                    allDone = false
+                                    anyStarted = true
+                                    val totalChars = (sp.endIdx - sp.startIdx).coerceAtLeast(1).toFloat()
+                                    val lStartFrac = (sChar - sp.startIdx).coerceAtLeast(0).toFloat() / totalChars
+                                    val lEndFrac = ((eChar + 1) - sp.startIdx).coerceAtLeast(1).toFloat() / totalChars
+                                    val spanDur = (sp.endMs - sp.startMs).coerceAtLeast(40L).toFloat()
+                                    val rawPct = ((pos - sp.startMs).toFloat() / spanDur).coerceIn(0f, 1f)
+                                    val localPct = if (lEndFrac > lStartFrac) {
+                                        ((rawPct - lStartFrac) / (lEndFrac - lStartFrac)).coerceIn(0f, 1f)
+                                    } else {
+                                        rawPct
+                                    }
+                                    if (localPct <= 0f) {
+                                        if (!isRtl) {
+                                            fadeStart = tokLeft - 0.5f
+                                            fadeEnd = tokLeft
+                                        } else {
+                                            fadeStart = tokRight
+                                            fadeEnd = tokRight + 0.5f
+                                        }
+                                        foundCut = true
+                                    } else if (localPct >= 1f) {
+                                        if (!isRtl) {
+                                            fadeStart = tokRight
+                                            fadeEnd = tokRight + 0.5f
+                                        } else {
+                                            fadeStart = tokLeft - 0.5f
+                                            fadeEnd = tokLeft
+                                        }
+                                    } else {
+                                        val feather = (tokWidth * 0.22f).coerceIn(3.dp.toPx(), maxFeatherPx)
+                                        if (!isRtl) {
+                                            val edgeCenter = (tokLeft - feather) + localPct * (tokWidth + 2f * feather)
+                                            fadeStart = edgeCenter - feather
+                                            fadeEnd = edgeCenter + feather
+                                        } else {
+                                            val edgeCenter = (tokRight + feather) - localPct * (tokWidth + 2f * feather)
+                                            fadeStart = edgeCenter - feather
+                                            fadeEnd = edgeCenter + feather
+                                        }
+                                        foundCut = true
+                                    }
+                                }
+                                if (foundCut) break
+                            }
+
+                            if (!hasAny || allDone) continue
+                            if (!anyStarted) {
+                                drawRect(
+                                    color = Color.Black,
+                                    topLeft = Offset(0f, rectTop),
+                                    size = Size(size.width, rectHeight),
+                                    blendMode = BlendMode.DstOut
+                                )
+                            } else {
+                                val safeEnd = fadeEnd.coerceAtLeast(fadeStart + 0.5f)
+                                val eraseBrush = if (!isRtl) {
+                                    Brush.horizontalGradient(
+                                        0f to Color.Transparent,
+                                        1f to Color.Black,
+                                        startX = fadeStart,
+                                        endX = safeEnd
+                                    )
+                                } else {
+                                    Brush.horizontalGradient(
+                                        0f to Color.Black,
+                                        1f to Color.Transparent,
+                                        startX = fadeStart,
+                                        endX = safeEnd
+                                    )
+                                }
+                                drawRect(
+                                    brush = eraseBrush,
+                                    topLeft = Offset(0f, rectTop),
+                                    size = Size(size.width, rectHeight),
+                                    blendMode = BlendMode.DstOut
+                                )
+                            }
+                        }
+                    }
+            )
+        }
+    }
 }
 
 @Composable
@@ -3122,94 +3379,33 @@ private fun LyricLineRowText(
     line: LyricLine,
     isCur: Boolean,
     isPast: Boolean,
-    adjPosMs: Long,
+    posProvider: () -> Long,
     isRtl: Boolean,
     dist: Int,
     onClick: () -> Unit
 ) {
     val renderData = remember(line.text, line.words) { buildLyricLineRenderData(line) }
-    var layoutRef by remember(renderData.text) { mutableStateOf<TextLayoutResult?>(null) }
+    val baseDim = Color.White.copy(alpha = 0.38f)
+    val pastColor = Color.White.copy(alpha = 0.56f)
+    val activeWord = isCur && renderData.spans.isNotEmpty()
 
-    val dimColor = Color.White.copy(alpha = 0.38f)
-    val fullColor = Color.White
-
-    val displayText = if (isCur && renderData.spans.isNotEmpty()) {
-        val layout = layoutRef?.takeIf { it.layoutInput.text.length == renderData.text.length }
-        buildAnnotatedString {
-            append(renderData.text)
-            addStyle(SpanStyle(color = dimColor), 0, renderData.text.length)
-            renderData.spans.forEach { sp ->
-                if (sp.startIdx < 0 || sp.endIdx <= sp.startIdx || sp.endIdx > renderData.text.length) return@forEach
-                when {
-                    adjPosMs >= sp.endMs -> addStyle(SpanStyle(color = fullColor), sp.startIdx, sp.endIdx)
-                    adjPosMs <= sp.startMs -> Unit // biarkan tetap dimColor dari base style
-                    else -> {
-                        val dur = (sp.endMs - sp.startMs).coerceAtLeast(60L).toFloat()
-                        val pct = ((adjPosMs - sp.startMs).toFloat() / dur).coerceIn(0f, 1f)
-                        val bStart = layout?.getBoundingBox(sp.startIdx)
-                        val bEnd = layout?.getBoundingBox((sp.endIdx - 1).coerceAtLeast(sp.startIdx))
-                        val sameLine = layout != null &&
-                            layout.getLineForOffset(sp.startIdx) == layout.getLineForOffset((sp.endIdx - 1).coerceAtLeast(sp.startIdx))
-                        val left = if (bStart != null && bEnd != null) minOf(bStart.left, bEnd.left) else 0f
-                        val right = if (bStart != null && bEnd != null) maxOf(bStart.right, bEnd.right) else 0f
-                        if (sameLine && (right - left) > 2f) {
-                            val edge = 0.14f
-                            val p1 = (pct - edge).coerceIn(0f, 1f)
-                            val p2 = (pct + edge).coerceIn(p1 + 0.001f, 1f)
-                            val brush = if (!isRtl) {
-                                Brush.horizontalGradient(
-                                    0.0f to fullColor,
-                                    p1 to fullColor,
-                                    p2 to dimColor,
-                                    1.0f to dimColor,
-                                    startX = left,
-                                    endX = right
-                                )
-                            } else {
-                                val r1 = (1f - p2).coerceIn(0f, 1f)
-                                val r2 = (1f - p1).coerceIn(r1 + 0.001f, 1f)
-                                Brush.horizontalGradient(
-                                    0.0f to dimColor,
-                                    r1 to dimColor,
-                                    r2 to fullColor,
-                                    1.0f to fullColor,
-                                    startX = left,
-                                    endX = right
-                                )
-                            }
-                            addStyle(SpanStyle(brush = brush), sp.startIdx, sp.endIdx)
-                        } else {
-                            // Selama layout belum siap, hindari meredupkan ulang ke bawah dimColor
-                            addStyle(SpanStyle(color = fullColor.copy(alpha = 0.72f + 0.28f * pct)), sp.startIdx, sp.endIdx)
-                        }
-                    }
-                }
-            }
-        }
-    } else {
-        val lineColor = when {
-            isCur -> fullColor
-            isPast -> Color.White.copy(alpha = 0.56f)
-            dist >= 4 -> Color.White.copy(alpha = 0.28f)
-            else -> Color.White.copy(alpha = 0.36f)
-        }
-        buildAnnotatedString {
-            append(renderData.text)
-            addStyle(SpanStyle(color = lineColor), 0, renderData.text.length)
-        }
+    val rowColor = when {
+        activeWord -> baseDim
+        isCur -> Color.White
+        isPast -> pastColor
+        else -> baseDim
     }
 
-    Text(
-        text = displayText,
+    WipeLyricText(
+        renderData = renderData,
+        wipeActive = activeWord,
+        posProvider = posProvider,
+        isRtl = isRtl,
+        dimColor = rowColor,
+        fullColor = Color.White,
         fontSize = 21.sp,
         lineHeight = 30.sp,
         fontWeight = FontWeight.Bold,
-        onTextLayout = { res ->
-            val cur = layoutRef
-            if (cur == null || cur.size != res.size || cur.layoutInput.text.text != res.layoutInput.text.text) {
-                layoutRef = res
-            }
-        },
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
@@ -3260,12 +3456,13 @@ fun LyricsOverlay(
         val isEmpty = !loading && lines.isEmpty() && lyrics?.plain.isNullOrBlank()
         val isRtl = lyrics?.rtl == true
         val offsetMs = kotlin.math.round(offsetSec * 1000.0).toLong()
-        val adjPosMs = (positionProvider() + offsetMs).coerceAtLeast(0L)
+        val rawAdjPosMs = (positionProvider() + offsetMs).coerceAtLeast(0L)
+        val smoothAdjPos = rememberSmoothLyricPosMs(rawAdjPosMs)
 
-        val activeIdx = remember(lines, adjPosMs) {
+        val activeIdx = remember(lines, rawAdjPosMs) {
             var found = -1
             for (i in lines.indices) {
-                if (adjPosMs >= lines[i].startMs - 80L) found = i else break
+                if (rawAdjPosMs >= lines[i].startMs - 80L) found = i else break
             }
             found
         }
@@ -3496,7 +3693,7 @@ fun LyricsOverlay(
                                             line = line,
                                             isCur = isCur,
                                             isPast = isPast,
-                                            adjPosMs = adjPosMs,
+                                            posProvider = { smoothAdjPos.value },
                                             isRtl = isRtl,
                                             dist = dist,
                                             onClick = {

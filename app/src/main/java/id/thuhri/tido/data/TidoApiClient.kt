@@ -789,18 +789,49 @@ class TidoApiClient(context: Context) {
                 val startMs = if (explicitMs || !treatAsSec) rawT.toLong() else (rawT * 1000.0).toLong()
                 val wordsArr = ln.optJSONArray("words")
                 val words = ArrayList<LyricWord>()
-                if (wordsArr != null) {
-                    for (j in 0 until wordsArr.length()) {
+                if (wordsArr != null && wordsArr.length() > 0) {
+                    val nWords = wordsArr.length()
+                    var hasExplicitSp = false
+                    var hasRawWs = false
+                    for (k in 0 until nWords) {
+                        val wo = wordsArr.optJSONObject(k) ?: continue
+                        if (wo.has("sp")) hasExplicitSp = true
+                        val s = wo.optString("text", wo.optString("word", wo.optString("w", wo.optString("txt", ""))))
+                        if (s.isNotEmpty() && (s.first().isWhitespace() || s.last().isWhitespace())) {
+                            hasRawWs = true
+                        }
+                    }
+                    for (j in 0 until nWords) {
                         val w = wordsArr.optJSONObject(j) ?: continue
                         val wtRaw = w.optString("text", w.optString("word", w.optString("w", w.optString("txt", ""))))
                         val wt = wtRaw.trim()
-                        if (wt.isEmpty()) continue
+                        if (wt.isEmpty()) {
+                            if (!hasExplicitSp && words.isNotEmpty()) {
+                                val prev = words.last()
+                                words[words.lastIndex] = prev.copy(spaceAfter = true)
+                            }
+                            continue
+                        }
+                        if (!hasExplicitSp && hasRawWs && wtRaw.first().isWhitespace() && words.isNotEmpty()) {
+                            val prev = words.last()
+                            words[words.lastIndex] = prev.copy(spaceAfter = true)
+                        }
                         val wExplicitMs = w.has("start_ms") || w.has("time_ms") || w.has("startMs") || w.has("t_ms")
                         val wsRaw = firstDouble(w, "start_ms", "time_ms", "startMs", "t_ms", "start", "time", "t")
                         val weRaw = firstDouble(w, "end_ms", "endMs", "e_ms", "end", "e", fallback = wsRaw + if (wExplicitMs || !treatAsSec) 250.0 else 0.25)
                         val ws = if (wExplicitMs || !treatAsSec) wsRaw.toLong() else (wsRaw * 1000.0).toLong()
                         val we = if (wExplicitMs || !treatAsSec) weRaw.toLong() else (weRaw * 1000.0).toLong()
-                        words.add(LyricWord(wt, ws, we.coerceAtLeast(ws + 40L)))
+                        val spAfter = when {
+                            w.has("sp") -> w.optBoolean("sp", false)
+                            hasExplicitSp -> false
+                            hasRawWs -> wtRaw.last().isWhitespace()
+                            else -> j < nWords - 1
+                        }
+                        words.add(LyricWord(wt, ws, we.coerceAtLeast(ws + 40L), spAfter))
+                    }
+                    if (words.isNotEmpty()) {
+                        val last = words.last()
+                        if (last.spaceAfter) words[words.lastIndex] = last.copy(spaceAfter = false)
                     }
                 }
                 parsedLines.add(LyricLine(text = txt, startMs = startMs.coerceAtLeast(0L), words = words))
