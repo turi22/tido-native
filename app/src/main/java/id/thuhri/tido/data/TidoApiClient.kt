@@ -792,7 +792,8 @@ class TidoApiClient(context: Context) {
                 if (wordsArr != null) {
                     for (j in 0 until wordsArr.length()) {
                         val w = wordsArr.optJSONObject(j) ?: continue
-                        val wt = w.optString("text", w.optString("word", w.optString("w", w.optString("txt", ""))))
+                        val wtRaw = w.optString("text", w.optString("word", w.optString("w", w.optString("txt", ""))))
+                        val wt = wtRaw.trim()
                         if (wt.isEmpty()) continue
                         val wExplicitMs = w.has("start_ms") || w.has("time_ms") || w.has("startMs") || w.has("t_ms")
                         val wsRaw = firstDouble(w, "start_ms", "time_ms", "startMs", "t_ms", "start", "time", "t")

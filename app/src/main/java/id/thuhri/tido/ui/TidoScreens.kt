@@ -2363,7 +2363,8 @@ private fun FpLyricsVizStrip(
                                         val col = if (posMs >= w.startMs - 40L) Color.White else Color.White.copy(alpha = 0.48f)
                                         withStyle(SpanStyle(color = col)) {
                                             append(w.text)
-                                            if (wi < cur.words.lastIndex && !w.text.endsWith(" ")) append(" ")
+                                            val needsSpace = wi < cur.words.lastIndex && !w.text.endsWith("-") && !w.text.endsWith("–") && !cur.words[wi + 1].text.startsWith("-") && !cur.words[wi + 1].text.startsWith("–")
+                                            if (needsSpace) append(" ")
                                         }
                                     }
                                 }
@@ -3048,7 +3049,73 @@ private fun fmtLyrOffset(v: Double): String {
     return sign + String.format(java.util.Locale.US, "%.1fs", n)
 }
 
-private data class LyricWordTextData(val text: String, val ranges: List<Pair<Int, Int>>)
+private data class LyricWordSpan(
+    val text: String,
+    val startMs: Long,
+    val endMs: Long,
+    val startIdx: Int,
+    val endIdx: Int
+)
+
+private data class LyricLineRenderData(
+    val text: String,
+    val spans: List<LyricWordSpan>
+)
+
+private fun buildLyricLineRenderData(line: LyricLine): LyricLineRenderData {
+    if (line.words.isEmpty()) {
+        return LyricLineRenderData(line.text.ifBlank { "♪" }, emptyList())
+    }
+    // Gabungkan suku kata berdekatan yang tidak dipisah spasi (mis. "Na" + "mun" -> "Namun")
+    val sb = StringBuilder()
+    val spans = ArrayList<LyricWordSpan>(line.words.size)
+    var curText = StringBuilder()
+    var curStart = line.words.first().startMs
+    var curEnd = line.words.first().endMs
+
+    fun flushToken(addSpaceAfter: Boolean) {
+        val tok = curText.toString().trim()
+        if (tok.isNotEmpty()) {
+            val sIdx = sb.length
+            sb.append(tok)
+            val eIdx = sb.length
+            spans.add(LyricWordSpan(tok, curStart, curEnd.coerceAtLeast(curStart + 60L), sIdx, eIdx))
+            if (addSpaceAfter) sb.append(' ')
+        }
+        curText = StringBuilder()
+    }
+
+    line.words.forEachIndexed { idx, w ->
+        val wt = w.text.trim()
+        if (wt.isEmpty()) return@forEachIndexed
+        if (curText.isEmpty()) {
+            curStart = w.startMs
+            curEnd = w.endMs
+        } else {
+            curEnd = maxOf(curEnd, w.endMs)
+        }
+        curText.append(wt)
+        val isLast = idx == line.words.lastIndex
+        val endsHyphen = wt.endsWith("-") || wt.endsWith("–")
+        val nextStartsHyphen = !isLast && (
+            line.words[idx + 1].text.trimStart().startsWith("-") ||
+            line.words[idx + 1].text.trimStart().startsWith("–")
+        )
+        val gapMs = if (!isLast) (line.words[idx + 1].startMs - w.endMs) else 0L
+        val boundary = isLast || endsHyphen || nextStartsHyphen || gapMs >= 90L
+        if (boundary) {
+            flushToken(addSpaceAfter = !isLast && !endsHyphen && !nextStartsHyphen)
+        }
+    }
+    if (curText.isNotEmpty()) flushToken(addSpaceAfter = false)
+
+    val built = sb.toString().trim()
+    if (built.isEmpty()) {
+        val fb = line.text.ifBlank { "♪" }
+        return LyricLineRenderData(fb, emptyList())
+    }
+    return LyricLineRenderData(built, spans)
+}
 
 @Composable
 private fun LyricLineRowText(
@@ -3060,58 +3127,41 @@ private fun LyricLineRowText(
     dist: Int,
     onClick: () -> Unit
 ) {
-    val hasWords = isCur && line.words.isNotEmpty()
-    val wordData = remember(line.text, line.words) {
-        if (line.words.isEmpty()) {
-            LyricWordTextData(line.text.ifBlank { "♪" }, emptyList())
-        } else {
-            val sb = StringBuilder()
-            val ranges = ArrayList<Pair<Int, Int>>(line.words.size)
-            line.words.forEachIndexed { wi, w ->
-                val start = sb.length
-                sb.append(w.text)
-                val end = sb.length
-                ranges.add(start to end)
-                if (wi != line.words.lastIndex && !w.text.endsWith(" ")) sb.append(' ')
-            }
-            val built = sb.toString()
-            if (built.isBlank()) LyricWordTextData(line.text.ifBlank { "♪" }, emptyList())
-            else LyricWordTextData(built, ranges)
-        }
-    }
-    var layoutRef by remember(wordData.text) { mutableStateOf<TextLayoutResult?>(null) }
+    val renderData = remember(line.text, line.words) { buildLyricLineRenderData(line) }
+    var layoutRef by remember(renderData.text) { mutableStateOf<TextLayoutResult?>(null) }
 
-    val displayText = if (hasWords && wordData.ranges.size == line.words.size) {
-        val dimColor = Color.White.copy(alpha = 0.38f)
-        val fullColor = Color.White
-        val layout = layoutRef?.takeIf { it.layoutInput.text.length == wordData.text.length }
+    val dimColor = Color.White.copy(alpha = 0.38f)
+    val fullColor = Color.White
+
+    val displayText = if (isCur && renderData.spans.isNotEmpty()) {
+        val layout = layoutRef?.takeIf { it.layoutInput.text.length == renderData.text.length }
         buildAnnotatedString {
-            append(wordData.text)
-            addStyle(SpanStyle(color = dimColor), 0, wordData.text.length)
-            line.words.forEachIndexed { wi, w ->
-                val (rs, re) = wordData.ranges[wi]
-                if (rs < 0 || re <= rs || re > wordData.text.length) return@forEachIndexed
+            append(renderData.text)
+            addStyle(SpanStyle(color = dimColor), 0, renderData.text.length)
+            renderData.spans.forEach { sp ->
+                if (sp.startIdx < 0 || sp.endIdx <= sp.startIdx || sp.endIdx > renderData.text.length) return@forEach
                 when {
-                    adjPosMs >= w.endMs -> addStyle(SpanStyle(color = fullColor), rs, re)
-                    adjPosMs <= w.startMs -> addStyle(SpanStyle(color = dimColor), rs, re)
+                    adjPosMs >= sp.endMs -> addStyle(SpanStyle(color = fullColor), sp.startIdx, sp.endIdx)
+                    adjPosMs <= sp.startMs -> Unit // biarkan tetap dimColor dari base style
                     else -> {
-                        val dur = (w.endMs - w.startMs).coerceAtLeast(50L).toFloat()
-                        val pct = ((adjPosMs - w.startMs).toFloat() / dur).coerceIn(0f, 1f)
-                        val p1 = (pct - 0.08f).coerceIn(0f, 1f)
-                        val p2 = (pct + 0.08f).coerceIn(p1 + 0.001f, 1f)
-                        val bStart = layout?.getBoundingBox(rs)
-                        val bEnd = layout?.getBoundingBox((re - 1).coerceAtLeast(rs))
+                        val dur = (sp.endMs - sp.startMs).coerceAtLeast(60L).toFloat()
+                        val pct = ((adjPosMs - sp.startMs).toFloat() / dur).coerceIn(0f, 1f)
+                        val bStart = layout?.getBoundingBox(sp.startIdx)
+                        val bEnd = layout?.getBoundingBox((sp.endIdx - 1).coerceAtLeast(sp.startIdx))
                         val sameLine = layout != null &&
-                            layout.getLineForOffset(rs) == layout.getLineForOffset((re - 1).coerceAtLeast(rs))
+                            layout.getLineForOffset(sp.startIdx) == layout.getLineForOffset((sp.endIdx - 1).coerceAtLeast(sp.startIdx))
                         val left = if (bStart != null && bEnd != null) minOf(bStart.left, bEnd.left) else 0f
                         val right = if (bStart != null && bEnd != null) maxOf(bStart.right, bEnd.right) else 0f
-                        if (sameLine && right - left > 1f) {
+                        if (sameLine && (right - left) > 2f) {
+                            val edge = 0.14f
+                            val p1 = (pct - edge).coerceIn(0f, 1f)
+                            val p2 = (pct + edge).coerceIn(p1 + 0.001f, 1f)
                             val brush = if (!isRtl) {
                                 Brush.horizontalGradient(
-                                    0f to fullColor,
+                                    0.0f to fullColor,
                                     p1 to fullColor,
                                     p2 to dimColor,
-                                    1f to dimColor,
+                                    1.0f to dimColor,
                                     startX = left,
                                     endX = right
                                 )
@@ -3119,17 +3169,18 @@ private fun LyricLineRowText(
                                 val r1 = (1f - p2).coerceIn(0f, 1f)
                                 val r2 = (1f - p1).coerceIn(r1 + 0.001f, 1f)
                                 Brush.horizontalGradient(
-                                    0f to dimColor,
+                                    0.0f to dimColor,
                                     r1 to dimColor,
                                     r2 to fullColor,
-                                    1f to fullColor,
+                                    1.0f to fullColor,
                                     startX = left,
                                     endX = right
                                 )
                             }
-                            addStyle(SpanStyle(brush = brush), rs, re)
+                            addStyle(SpanStyle(brush = brush), sp.startIdx, sp.endIdx)
                         } else {
-                            addStyle(SpanStyle(color = Color.White.copy(alpha = 0.38f + 0.62f * pct)), rs, re)
+                            // Selama layout belum siap, hindari meredupkan ulang ke bawah dimColor
+                            addStyle(SpanStyle(color = fullColor.copy(alpha = 0.72f + 0.28f * pct)), sp.startIdx, sp.endIdx)
                         }
                     }
                 }
@@ -3137,15 +3188,14 @@ private fun LyricLineRowText(
         }
     } else {
         val lineColor = when {
-            isCur -> Color.White
+            isCur -> fullColor
             isPast -> Color.White.copy(alpha = 0.56f)
             dist >= 4 -> Color.White.copy(alpha = 0.28f)
             else -> Color.White.copy(alpha = 0.36f)
         }
         buildAnnotatedString {
-            val txt = line.text.ifBlank { "♪" }
-            append(txt)
-            addStyle(SpanStyle(color = lineColor), 0, txt.length)
+            append(renderData.text)
+            addStyle(SpanStyle(color = lineColor), 0, renderData.text.length)
         }
     }
 
