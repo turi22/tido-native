@@ -747,7 +747,8 @@ private fun TidoAppRoot(
                 }
                 player.setRepeatMode(next)
                 onToast(if (next == id.thuhri.tido.player.RepeatMode.RADIO) "Autoplay Radio: ON" else "Autoplay Radio: OFF")
-            }
+            },
+            onAddTrackToPlaylist = { tr -> playlistTargetTrack = tr }
         )
 
         LyricsOverlay(

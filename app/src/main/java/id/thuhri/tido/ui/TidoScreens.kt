@@ -126,6 +126,7 @@ import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
+import androidx.compose.animation.core.animateFloat
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
@@ -1360,7 +1361,8 @@ fun FullPlayerOverlay(
     lyrics: LyricsData? = null,
     lyricsLoading: Boolean = false,
     onSelectQueueIndex: (Int) -> Unit = {},
-    onToggleAutoplayRadio: () -> Unit = {}
+    onToggleAutoplayRadio: () -> Unit = {},
+    onAddTrackToPlaylist: ((TrackItem) -> Unit)? = null
 ) {
     AnimatedVisibility(
         visible = visible && state.currentTrack != null,
@@ -1970,12 +1972,17 @@ fun FullPlayerOverlay(
                         FpQueuePage(
                             queue = state.queue,
                             currentIndex = state.currentIndex,
+                            isPlayerPlaying = state.isPlaying,
                             autoplayRadio = state.repeatMode == RepeatMode.RADIO,
                             accent = accent,
-                            accentSoft = accentSoft,
-                            accentFg = accentFg,
+                            onTogglePlay = onTogglePlay,
                             onToggleAutoplayRadio = onToggleAutoplayRadio,
                             onStartRadio = onStartRadio,
+                            onDownload = onDownload,
+                            onAddTrackToPlaylist = { tr ->
+                                if (onAddTrackToPlaylist != null) onAddTrackToPlaylist(tr)
+                                else if (tr.id == state.currentTrack?.id) onAddToPlaylist()
+                            },
                             onSelect = onSelectQueueIndex,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -2965,42 +2972,58 @@ fun AddToPlaylistDialog(
     }
 }
 
-
 @Composable
 private fun FpQueuePage(
     queue: List<TrackItem>,
     currentIndex: Int,
+    isPlayerPlaying: Boolean,
     autoplayRadio: Boolean,
     accent: Color,
-    accentSoft: Color,
-    accentFg: Color,
+    onTogglePlay: () -> Unit,
     onToggleAutoplayRadio: () -> Unit,
     onStartRadio: () -> Unit,
+    onDownload: (() -> Unit)?,
+    onAddTrackToPlaylist: (TrackItem) -> Unit,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    Column(
-        modifier = modifier.padding(top = 10.dp, bottom = 6.dp)
-    ) {
+    val firstAlbum = queue.firstOrNull()?.album?.trim().orEmpty()
+    val sameAlbum = queue.isNotEmpty() && firstAlbum.isNotBlank() &&
+        queue.all { it.album.trim().equals(firstAlbum, ignoreCase = true) }
+
+    val hdrTitle = when {
+        queue.isEmpty() -> "Daftar Putar Kosong"
+        sameAlbum -> "Album: $firstAlbum"
+        else -> "Daftar Putar"
+    }
+    val hdrSub = when {
+        queue.isEmpty() -> "Putar lagu dari Album, Playlist, atau Pencarian untuk mengisi Daftar Putar"
+        sameAlbum && autoplayRadio -> "${queue.size} lagu album • Lagu terakhir memicu Radio otomatis"
+        sameAlbum -> "${queue.size} lagu album"
+        autoplayRadio -> "Mode Autoplay Radio aktif (${queue.size} lagu)"
+        else -> "${queue.size} lagu dalam daftar putar"
+    }
+
+    Column(modifier = modifier.padding(top = 8.dp, bottom = 4.dp)) {
+        // Header antrean seragam (.tido-q-hdr di [S7])
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 6.dp),
+                .padding(horizontal = 2.dp)
+                .padding(bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(
-                    if (queue.isEmpty()) "Daftar Putar Kosong" else "Daftar Putar",
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White
+                    hdrTitle,
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFF8FAFC),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
-                    when {
-                        queue.isEmpty() -> "Putar lagu dari Album, Playlist, atau Pencarian untuk mengisi Daftar Putar"
-                        autoplayRadio -> "Mode Autoplay Radio aktif (${queue.size} lagu dalam antrean)"
-                        else -> "${queue.size} lagu dalam daftar putar"
-                    },
+                    hdrSub,
                     fontSize = 12.sp,
                     color = Color(0xFF94A3B8),
                     maxLines = 2
@@ -3008,17 +3031,14 @@ private fun FpQueuePage(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(999.dp))
-                        .background(if (autoplayRadio) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.08f))
-                        .border(
-                            1.dp,
-                            if (autoplayRadio) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
-                            RoundedCornerShape(999.dp)
-                        )
+                        .background(Color.White.copy(alpha = 0.08f))
+                        .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(999.dp))
                         .clickable(onClick = onToggleAutoplayRadio)
                         .padding(horizontal = 13.dp, vertical = 7.dp)
                 ) {
@@ -3026,35 +3046,45 @@ private fun FpQueuePage(
                         "Autoplay Radio: ${if (autoplayRadio) "ON" else "OFF"}",
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (autoplayRadio) accentSoft else Color.White.copy(alpha = 0.9f),
+                        color = Color(0xFFF1F5F9),
                         maxLines = 1
                     )
                 }
                 Box(
                     modifier = Modifier
+                        .drawBehind {
+                            drawRoundRect(
+                                color = accent.copy(alpha = 0.20f),
+                                topLeft = androidx.compose.ui.geometry.Offset(0f, 2.dp.toPx()),
+                                size = androidx.compose.ui.geometry.Size(size.width, size.height),
+                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(999.dp.toPx(), 999.dp.toPx())
+                            )
+                        }
                         .clip(RoundedCornerShape(999.dp))
-                        .background(accent)
+                        .background(accent.copy(alpha = 0.32f))
+                        .border(1.dp, accent.copy(alpha = 0.62f), RoundedCornerShape(999.dp))
                         .clickable(onClick = onStartRadio)
                         .padding(horizontal = 13.dp, vertical = 7.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Icon(TidoIcons.Radio, null, tint = accentFg, modifier = Modifier.size(13.dp))
+                        FpRadioWaveIcon(
+                            color = Color(0xFFF8FAFC),
+                            modifier = Modifier.size(14.dp)
+                        )
                         Text(
                             "Ganti ke Radio",
                             fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = accentFg,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFF8FAFC),
                             maxLines = 1
                         )
                     }
                 }
             }
         }
-
-        Spacer(Modifier.height(6.dp))
 
         if (queue.isEmpty()) {
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -3068,80 +3098,432 @@ private fun FpQueuePage(
             val listState = rememberLazyListState()
             LaunchedEffect(currentIndex) {
                 if (currentIndex in queue.indices) {
-                    listState.animateScrollToItem((currentIndex - 1).coerceAtLeast(0))
+                    listState.animateScrollToItem((currentIndex - 2).coerceAtLeast(0))
                 }
             }
             LazyColumn(
                 state = listState,
                 modifier = Modifier.fillMaxSize(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
-                contentPadding = PaddingValues(bottom = 12.dp)
+                contentPadding = PaddingValues(bottom = 14.dp)
             ) {
                 itemsIndexed(queue, key = { i, t -> "fpq_${i}_${t.id}" }) { idx, tr ->
-                    val isPlaying = idx == currentIndex
-                    val isHistory = idx < currentIndex
-                    val rowBg = when {
-                        isPlaying -> accent.copy(alpha = 0.24f)
-                        isHistory -> Color(0x8F04070E)
-                        else -> Color.White.copy(alpha = 0.068f)
-                    }
-                    val rowBorder = when {
-                        isPlaying -> accent.copy(alpha = 0.50f)
-                        isHistory -> Color.White.copy(alpha = 0.05f)
-                        else -> Color.White.copy(alpha = 0.11f)
-                    }
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(rowBg)
-                            .border(0.9.dp, rowBorder, RoundedCornerShape(12.dp))
-                            .clickable { onSelect(idx) }
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "${idx + 1}",
-                            fontSize = 11.5.sp,
-                            fontWeight = if (isPlaying) FontWeight.ExtraBold else FontWeight.Medium,
-                            color = if (isPlaying) accentSoft else if (isHistory) Color.White.copy(alpha = 0.35f) else TidoColors.TextMuted,
-                            modifier = Modifier.width(24.dp),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
-                        )
-                        CoverImage(
-                            url = tr.cover,
-                            modifier = Modifier.size(42.dp).clip(RoundedCornerShape(8.dp))
-                        )
-                        Spacer(Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                tr.title,
-                                fontSize = 13.5.sp,
-                                fontWeight = if (isPlaying) FontWeight.Bold else FontWeight.SemiBold,
-                                color = if (isPlaying) Color.White else if (isHistory) Color.White.copy(alpha = 0.62f) else Color.White.copy(alpha = 0.94f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                tr.artist,
-                                fontSize = 11.5.sp,
-                                color = if (isPlaying) accentSoft.copy(alpha = 0.88f) else Color(0xFF94A3B8).copy(alpha = if (isHistory) 0.55f else 0.9f),
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (isPlaying) {
+                    val isCurrent = idx == currentIndex
+                    val showHairline = !isCurrent && idx != queue.lastIndex && idx != currentIndex - 1
+                    val durText = if (tr.durationSec > 0) formatDurationMs(tr.durationSec * 1000L) else ""
+                    val subText = listOf(tr.artist, tr.album, durText)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" • ")
+
+                    if (isCurrent) {
+                        val cardShape = RoundedCornerShape(16.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp)
+                                .clip(cardShape)
+                                .background(Color.White.copy(alpha = 0.08f))
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                        colorStops = arrayOf(
+                                            0.0f to Color.White.copy(alpha = 0.19f),
+                                            0.45f to accent.copy(alpha = 0.13f),
+                                            1.0f to Color.White.copy(alpha = 0.08f)
+                                        )
+                                    )
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.25f), cardShape)
+                                .clickable { onSelect(idx) }
+                                .padding(horizontal = 10.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier.width(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                QueueEqBars(
+                                    playing = isPlayerPlaying,
+                                    color = Color.White,
+                                    modifier = Modifier.size(width = 16.dp, height = 14.dp)
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .drawBehind {
+                                        drawRoundRect(
+                                            color = Color.Black.copy(alpha = 0.42f),
+                                            topLeft = androidx.compose.ui.geometry.Offset(0f, 3.dp.toPx()),
+                                            size = size,
+                                            cornerRadius = androidx.compose.ui.geometry.CornerRadius(8.dp.toPx(), 8.dp.toPx())
+                                        )
+                                    }
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .border(0.8.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(8.dp))
+                            ) {
+                                CoverImage(url = tr.cover, modifier = Modifier.fillMaxSize())
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    tr.title,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(Modifier.height(2.dp))
+                                Text(
+                                    subText,
+                                    fontSize = 12.sp,
+                                    color = Color(0xFFF1F5F9).copy(alpha = 0.84f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                             Spacer(Modifier.width(6.dp))
-                            Icon(
-                                VisualizerBarsIcon,
-                                "Sedang diputar",
-                                tint = accentSoft,
-                                modifier = Modifier.size(16.dp)
-                            )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                // Tombol Play/Pause utama (34.dp, ring putih 1.5.dp + glow aksen)
+                                Box(
+                                    modifier = Modifier
+                                        .size(34.dp)
+                                        .drawBehind {
+                                            val r = size.minDimension / 2f
+                                            drawCircle(
+                                                color = accent.copy(alpha = 0.18f),
+                                                radius = r + 5.dp.toPx()
+                                            )
+                                            drawCircle(
+                                                color = accent.copy(alpha = 0.24f),
+                                                radius = r + 2.dp.toPx()
+                                            )
+                                        }
+                                        .clip(CircleShape)
+                                        .background(Color(0xFF0F1624).copy(alpha = 0.36f))
+                                        .background(
+                                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                                colorStops = arrayOf(
+                                                    0.0f to Color.White.copy(alpha = 0.22f),
+                                                    0.55f to accent.copy(alpha = 0.16f),
+                                                    1.0f to Color(0xFF0C121E).copy(alpha = 0.36f)
+                                                )
+                                            )
+                                        )
+                                        .border(1.5.dp, Color.White.copy(alpha = 0.78f), CircleShape)
+                                        .clickable(onClick = onTogglePlay),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (isPlayerPlaying) {
+                                        FpPauseOutlineIcon(
+                                            color = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    } else {
+                                        FpPlayIcon(
+                                            color = Color.White,
+                                            modifier = Modifier.size(15.dp)
+                                        )
+                                    }
+                                }
+                                FpActiveActionCircle(onClick = onStartRadio) {
+                                    FpRadioWaveIcon(color = Color(0xFFF8FAFC).copy(alpha = 0.94f), modifier = Modifier.size(15.dp))
+                                }
+                                FpActiveActionCircle(onClick = { onDownload?.invoke() }) {
+                                    FpDownloadIcon(color = Color(0xFFF8FAFC).copy(alpha = 0.94f), modifier = Modifier.size(15.dp))
+                                }
+                                FpActiveActionCircle(onClick = { onAddTrackToPlaylist(tr) }) {
+                                    FpPlaylistAddIcon(color = Color(0xFFF8FAFC).copy(alpha = 0.94f), modifier = Modifier.size(15.dp))
+                                }
+                            }
+                        }
+                    } else {
+                        // Baris non-aktif polos + hairline bawah (identik [S5])
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(idx) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    "${idx + 1}",
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = Color(0xFFE2E8F0).copy(alpha = 0.62f),
+                                    modifier = Modifier.width(24.dp),
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                CoverImage(
+                                    url = tr.cover,
+                                    modifier = Modifier.size(42.dp).clip(RoundedCornerShape(8.dp))
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        tr.title,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color(0xFFF8FAFC),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(2.dp))
+                                    Text(
+                                        subText,
+                                        fontSize = 12.sp,
+                                        color = Color(0xFFCBD5E1).copy(alpha = 0.68f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                val mutedIcon = Color(0xFFE2E8F0).copy(alpha = 0.72f)
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    FpPlainActionIcon(onClick = { onSelect(idx) }) {
+                                        FpPlayIcon(color = mutedIcon, modifier = Modifier.size(14.dp))
+                                    }
+                                    FpPlainActionIcon(onClick = { onSelect(idx) }) {
+                                        FpRadioWaveIcon(color = mutedIcon, modifier = Modifier.size(15.dp))
+                                    }
+                                    FpPlainActionIcon(onClick = { onDownload?.invoke() }) {
+                                        FpDownloadIcon(color = mutedIcon, modifier = Modifier.size(15.dp))
+                                    }
+                                    FpPlainActionIcon(onClick = { onAddTrackToPlaylist(tr) }) {
+                                        FpPlaylistAddIcon(color = mutedIcon, modifier = Modifier.size(15.dp))
+                                    }
+                                }
+                            }
+                            if (showHairline) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(0.8.dp)
+                                        .background(Color.White.copy(alpha = 0.085f))
+                                )
+                            }
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FpActiveActionCircle(
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(30.dp)
+            .clip(CircleShape)
+            .background(Color.White.copy(alpha = 0.11f))
+            .border(1.dp, Color.White.copy(alpha = 0.19f), CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun FpPlainActionIcon(
+    onClick: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun QueueEqBars(
+    playing: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "qEq")
+    val b0 by transition.animateFloat(
+        initialValue = 0.32f,
+        targetValue = 0.72f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(430, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "b0"
+    )
+    val b1 by transition.animateFloat(
+        initialValue = 0.96f,
+        targetValue = 0.38f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(540, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "b1"
+    )
+    val b2 by transition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 0.90f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(470, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "b2"
+    )
+    val b3 by transition.animateFloat(
+        initialValue = 0.62f,
+        targetValue = 0.28f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(590, easing = androidx.compose.animation.core.LinearEasing),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+        ),
+        label = "b3"
+    )
+    val levels = if (playing) listOf(b0, b1, b2, b3) else listOf(0.42f, 0.86f, 0.64f, 0.34f)
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val barW = size.width * 0.16f
+        val gap = (size.width - barW * 4f) / 3f
+        val rad = barW / 2f
+        levels.forEachIndexed { i, frac ->
+            val bh = (size.height * frac).coerceAtLeast(barW)
+            drawRoundRect(
+                color = color,
+                topLeft = androidx.compose.ui.geometry.Offset(i * (barW + gap), size.height - bh),
+                size = androidx.compose.ui.geometry.Size(barW, bh),
+                cornerRadius = androidx.compose.ui.geometry.CornerRadius(rad, rad)
+            )
+        }
+    }
+}
+
+@Composable
+private fun FpPlayIcon(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val s = size.minDimension / 24f
+        val p = androidx.compose.ui.graphics.Path().apply {
+            moveTo(7.5f * s, 5.1f * s)
+            cubicTo(7.5f * s, 4.3f * s, 8.38f * s, 3.81f * s, 9.06f * s, 4.24f * s)
+            lineTo(19.66f * s, 11.14f * s)
+            cubicTo(20.3f * s, 11.55f * s, 20.3f * s, 12.45f * s, 19.66f * s, 12.86f * s)
+            lineTo(9.06f * s, 19.76f * s)
+            cubicTo(8.38f * s, 20.19f * s, 7.5f * s, 19.7f * s, 7.5f * s, 18.9f * s)
+            close()
+        }
+        drawPath(path = p, color = color)
+    }
+}
+
+@Composable
+private fun FpPauseOutlineIcon(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val s = size.minDimension / 24f
+        val st = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.7f * s)
+        val r = androidx.compose.ui.geometry.CornerRadius(1.1f * s, 1.1f * s)
+        drawRoundRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset(7.0f * s, 5.2f * s),
+            size = androidx.compose.ui.geometry.Size(3.4f * s, 13.6f * s),
+            cornerRadius = r,
+            style = st
+        )
+        drawRoundRect(
+            color = color,
+            topLeft = androidx.compose.ui.geometry.Offset(13.6f * s, 5.2f * s),
+            size = androidx.compose.ui.geometry.Size(3.4f * s, 13.6f * s),
+            cornerRadius = r,
+            style = st
+        )
+    }
+}
+
+@Composable
+private fun FpRadioWaveIcon(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val s = size.minDimension / 24f
+        val st = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.8f * s,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+        drawCircle(
+            color = color,
+            radius = 1.9f * s,
+            center = androidx.compose.ui.geometry.Offset(12f * s, 12f * s)
+        )
+        val innerTop = androidx.compose.ui.geometry.Offset(7f * s, 7f * s)
+        val innerSize = androidx.compose.ui.geometry.Size(10f * s, 10f * s)
+        drawArc(color, 135f, 90f, false, innerTop, innerSize, style = st)
+        drawArc(color, -45f, 90f, false, innerTop, innerSize, style = st)
+        val outerTop = androidx.compose.ui.geometry.Offset(3f * s, 3f * s)
+        val outerSize = androidx.compose.ui.geometry.Size(18f * s, 18f * s)
+        drawArc(color, 135f, 90f, false, outerTop, outerSize, style = st)
+        drawArc(color, -45f, 90f, false, outerTop, outerSize, style = st)
+    }
+}
+
+@Composable
+private fun FpDownloadIcon(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val s = size.minDimension / 24f
+        val st = androidx.compose.ui.graphics.drawscope.Stroke(
+            width = 1.8f * s,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round,
+            join = androidx.compose.ui.graphics.StrokeJoin.Round
+        )
+        drawLine(
+            color = color,
+            start = androidx.compose.ui.geometry.Offset(12f * s, 4f * s),
+            end = androidx.compose.ui.geometry.Offset(12f * s, 15f * s),
+            strokeWidth = 1.8f * s,
+            cap = androidx.compose.ui.graphics.StrokeCap.Round
+        )
+        val chev = androidx.compose.ui.graphics.Path().apply {
+            moveTo(7.5f * s, 10.5f * s)
+            lineTo(12f * s, 15f * s)
+            lineTo(16.5f * s, 10.5f * s)
+        }
+        drawPath(chev, color = color, style = st)
+        val tray = androidx.compose.ui.graphics.Path().apply {
+            moveTo(4.5f * s, 17.5f * s)
+            lineTo(4.5f * s, 19f * s)
+            lineTo(6f * s, 20.5f * s)
+            lineTo(18f * s, 20.5f * s)
+            lineTo(19.5f * s, 19f * s)
+            lineTo(19.5f * s, 17.5f * s)
+        }
+        drawPath(tray, color = color, style = st)
+    }
+}
+
+@Composable
+private fun FpPlaylistAddIcon(color: Color, modifier: Modifier = Modifier) {
+    androidx.compose.foundation.Canvas(modifier = modifier) {
+        val s = size.minDimension / 24f
+        val cap = androidx.compose.ui.graphics.StrokeCap.Round
+        val w = 1.8f * s
+        drawLine(color, androidx.compose.ui.geometry.Offset(3f * s, 6f * s), androidx.compose.ui.geometry.Offset(17f * s, 6f * s), w, cap)
+        drawLine(color, androidx.compose.ui.geometry.Offset(3f * s, 12f * s), androidx.compose.ui.geometry.Offset(17f * s, 12f * s), w, cap)
+        drawLine(color, androidx.compose.ui.geometry.Offset(3f * s, 18f * s), androidx.compose.ui.geometry.Offset(13f * s, 18f * s), w, cap)
+        drawLine(color, androidx.compose.ui.geometry.Offset(19f * s, 14f * s), androidx.compose.ui.geometry.Offset(19f * s, 20f * s), w, cap)
+        drawLine(color, androidx.compose.ui.geometry.Offset(16f * s, 17f * s), androidx.compose.ui.geometry.Offset(22f * s, 17f * s), w, cap)
     }
 }

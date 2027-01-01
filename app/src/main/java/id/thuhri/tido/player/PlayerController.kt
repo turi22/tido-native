@@ -470,7 +470,9 @@ class PlayerController(
                 "HI-RES" to listOf("Hi-Res FLAC", "${sd.bitDepth}-bit", srKhz).filter { it.isNotBlank() }.joinToString(" • ")
             }
             else -> {
-                "FLAC" to listOf("FLAC", "${sd.bitDepth}-bit", srKhz).filter { it.isNotBlank() }.joinToString(" • ")
+                val bd = if (sd.bitDepth > 0) "${sd.bitDepth}-BIT" else ""
+                val srCompact = srKhz.replace(" kHz", "kHz")
+                "LOSSLESS" to listOf(bd, srCompact).filter { it.isNotBlank() }.joinToString(" / ")
             }
         }
     }
