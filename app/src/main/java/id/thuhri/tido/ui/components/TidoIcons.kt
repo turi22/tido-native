@@ -178,11 +178,11 @@ object TidoIcons {
     val Shuffle by lazy {
         icon("Shuffle") {
             path(stroke = White, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-                moveTo(4f, 7f); lineTo(8f, 7f); lineTo(16f, 17f); lineTo(20f, 17f)
-                moveTo(18f, 14.5f); lineTo(20.5f, 17f); lineTo(18f, 19.5f)
-                moveTo(4f, 17f); lineTo(8f, 17f); lineTo(10.5f, 13.8f)
-                moveTo(13.5f, 10.2f); lineTo(16f, 7f); lineTo(20f, 7f)
-                moveTo(18f, 4.5f); lineTo(20.5f, 7f); lineTo(18f, 9.5f)
+                moveTo(16f, 3f); lineTo(21f, 3f); lineTo(21f, 8f)
+                moveTo(4f, 20f); lineTo(21f, 3f)
+                moveTo(21f, 16f); lineTo(21f, 21f); lineTo(16f, 21f)
+                moveTo(15f, 15f); lineTo(21f, 21f)
+                moveTo(4f, 4f); lineTo(9f, 9f)
             }
         }
     }
@@ -190,10 +190,10 @@ object TidoIcons {
     val Repeat by lazy {
         icon("Repeat") {
             path(stroke = White, strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
-                moveTo(17f, 3.5f); lineTo(20f, 6.5f); lineTo(17f, 9.5f)
-                moveTo(4f, 11f); lineTo(4f, 9f); curveTo(4f, 7.6f, 5.1f, 6.5f, 6.5f, 6.5f); lineTo(20f, 6.5f)
-                moveTo(7f, 20.5f); lineTo(4f, 17.5f); lineTo(7f, 14.5f)
-                moveTo(20f, 13f); lineTo(20f, 15f); curveTo(20f, 16.4f, 18.9f, 17.5f, 17.5f, 17.5f); lineTo(4f, 17.5f)
+                moveTo(17f, 2f); lineTo(21f, 6f); lineTo(17f, 10f)
+                moveTo(3f, 11f); lineTo(3f, 10f); arcToRelative(4f, 4f, 0f, false, true, 4f, -4f); lineTo(21f, 6f)
+                moveTo(7f, 22f); lineTo(3f, 18f); lineTo(7f, 14f)
+                moveTo(21f, 13f); lineTo(21f, 14f); arcToRelative(4f, 4f, 0f, false, true, -4f, 4f); lineTo(3f, 18f)
             }
         }
     }

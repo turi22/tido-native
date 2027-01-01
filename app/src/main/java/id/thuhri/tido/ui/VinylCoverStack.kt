@@ -61,8 +61,8 @@ fun VinylCoverStack(
                     .zIndex(0f)
                     .size(vinylSize)
                     .offset(x = coverSize * 0.225f)
-                    .tidoDropShadow(alpha = 0.60f, blurRadius = 22.dp, offsetY = 12.dp, cornerRadius = 999.dp)
-                    .tidoDropShadow(alpha = 0.42f, blurRadius = 8.dp, offsetY = 4.dp, cornerRadius = 999.dp)
+                    .tidoDropShadow(alpha = 0.28f, blurRadius = 14.dp, offsetY = 6.dp, cornerRadius = 999.dp)
+                    .tidoDropShadow(alpha = 0.16f, blurRadius = 5.dp, offsetY = 2.dp, cornerRadius = 999.dp)
                     .graphicsLayer {
                         rotationZ = vinylRotationDegrees
                     }
@@ -118,7 +118,7 @@ fun VinylCoverStack(
                         }
 
                         drawCircle(
-                            color = Color.White.copy(alpha = 0.09f),
+                            color = Color.White.copy(alpha = 0.15f),
                             radius = outerR - 0.5.dp.toPx(),
                             center = center,
                             style = Stroke(width = 1.dp.toPx())
@@ -135,19 +135,18 @@ fun VinylCoverStack(
                     .graphicsLayer {
                         rotationZ = 4.2f
                     }
-                    .tidoDropShadow(alpha = 0.44f, blurRadius = 18.dp, offsetY = 10.dp, spread = (-2).dp, cornerRadius = outerRadius)
-                    .tidoDropShadow(alpha = 0.28f, blurRadius = 6.dp, offsetY = 3.dp, cornerRadius = outerRadius)
+                    .tidoDropShadow(alpha = 0.20f, blurRadius = 11.dp, offsetY = 5.dp, spread = (-2).dp, cornerRadius = outerRadius)
                     .clip(cardShape)
                     .background(
                         Brush.linearGradient(
-                            0.00f to Color.Black.copy(alpha = 0.28f),
-                            0.55f to Color.Black.copy(alpha = 0.38f),
-                            1.00f to Color.Black.copy(alpha = 0.50f)
+                            0.00f to Color.White.copy(alpha = 0.10f),
+                            0.55f to Color.White.copy(alpha = 0.035f),
+                            1.00f to Color.Black.copy(alpha = 0.22f)
                         )
                     )
                     .border(
-                        width = 0.8.dp,
-                        color = Color.White.copy(alpha = 0.07f),
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.16f),
                         shape = cardShape
                     )
             )
@@ -161,20 +160,19 @@ fun VinylCoverStack(
                     .graphicsLayer {
                         rotationZ = -5.5f
                     }
-                    .tidoDropShadow(alpha = 0.48f, blurRadius = 18.dp, offsetY = 10.dp, spread = (-2).dp, cornerRadius = outerRadius)
-                    .tidoDropShadow(alpha = 0.30f, blurRadius = 6.dp, offsetY = 3.dp, cornerRadius = outerRadius)
+                    .tidoDropShadow(alpha = 0.22f, blurRadius = 11.dp, offsetY = 5.dp, spread = (-2).dp, cornerRadius = outerRadius)
                     .clip(cardShape)
-                    .background(accentColor.copy(alpha = 0.025f))
+                    .background(accentColor.copy(alpha = 0.055f))
                     .background(
                         Brush.linearGradient(
-                            0.00f to Color.Black.copy(alpha = 0.22f),
-                            0.45f to Color.Black.copy(alpha = 0.32f),
-                            1.00f to Color.Black.copy(alpha = 0.44f)
+                            0.00f to Color.White.copy(alpha = 0.14f),
+                            0.42f to accentColor.copy(alpha = 0.07f),
+                            1.00f to Color.Black.copy(alpha = 0.12f)
                         )
                     )
                     .border(
-                        width = 0.8.dp,
-                        color = Color.White.copy(alpha = 0.095f),
+                        width = 1.dp,
+                        color = Color.White.copy(alpha = 0.24f),
                         shape = cardShape
                     )
             )
@@ -184,22 +182,22 @@ fun VinylCoverStack(
                 modifier = Modifier
                     .zIndex(3f)
                     .size(coverSize)
-                    .tidoDropShadow(alpha = 0.72f, blurRadius = 28.dp, offsetY = 16.dp, spread = (-4).dp, cornerRadius = outerRadius)
-                    .tidoDropShadow(alpha = 0.50f, blurRadius = 12.dp, offsetY = 6.dp, spread = (-2).dp, cornerRadius = outerRadius)
+                    .tidoDropShadow(alpha = 0.34f, blurRadius = 18.dp, offsetY = 10.dp, spread = (-3).dp, cornerRadius = outerRadius)
+                    .tidoDropShadow(alpha = 0.18f, blurRadius = 7.dp, offsetY = 3.dp, spread = (-1).dp, cornerRadius = outerRadius)
                     .clip(cardShape)
                     .background(
                         Brush.linearGradient(
-                            0.0f to Color(0x991C222E),
-                            0.5f to Color(0xB310151E),
-                            1.0f to Color(0xCC0A0D12)
+                            0.0f to Color.White.copy(alpha = 0.20f),
+                            0.5f to Color(0x66141418),
+                            1.0f to Color(0x880B0B0E)
                         )
                     )
                     .border(
-                        width = 1.dp,
+                        width = 1.2.dp,
                         brush = Brush.linearGradient(
-                            0.0f to Color.White.copy(alpha = 0.20f),
-                            0.5f to Color.White.copy(alpha = 0.10f),
-                            1.0f to Color.White.copy(alpha = 0.07f)
+                            0.0f to Color.White.copy(alpha = 0.42f),
+                            0.5f to Color.White.copy(alpha = 0.22f),
+                            1.0f to Color.White.copy(alpha = 0.14f)
                         ),
                         shape = cardShape
                     )

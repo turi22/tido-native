@@ -1429,8 +1429,8 @@ fun FullPlayerOverlay(
                     Box(
                         modifier = Modifier
                             .size(38.dp)
-                            .tidoDropShadow(alpha = 0.44f, blurRadius = 13.dp, offsetY = 7.dp)
-                            .tidoDropShadow(alpha = 0.28f, blurRadius = 4.dp, offsetY = 2.dp)
+                            .tidoDropShadow(alpha = 0.24f, blurRadius = 9.dp, offsetY = 4.dp)
+                            .tidoDropShadow(alpha = 0.14f, blurRadius = 3.dp, offsetY = 1.5.dp)
                             .clip(CircleShape)
                             .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
                             .border(
@@ -1450,8 +1450,8 @@ fun FullPlayerOverlay(
                     Spacer(Modifier.weight(1f))
                     Row(
                         modifier = Modifier
-                            .tidoDropShadow(alpha = 0.44f, blurRadius = 13.dp, offsetY = 7.dp)
-                            .tidoDropShadow(alpha = 0.28f, blurRadius = 4.dp, offsetY = 2.dp)
+                            .tidoDropShadow(alpha = 0.24f, blurRadius = 9.dp, offsetY = 4.dp)
+                            .tidoDropShadow(alpha = 0.14f, blurRadius = 3.dp, offsetY = 1.5.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
                             .border(
@@ -1472,8 +1472,8 @@ fun FullPlayerOverlay(
                                 .then(
                                     if (pActive) {
                                         Modifier
-                                            .tidoDropShadow(alpha = 0.32f, blurRadius = 7.dp, offsetY = 3.dp)
-                                            .tidoDropShadow(color = accent, alpha = 0.20f, blurRadius = 6.dp, offsetY = 0.dp)
+                                            .tidoDropShadow(alpha = 0.18f, blurRadius = 5.dp, offsetY = 2.dp)
+                                            .tidoDropShadow(color = accent, alpha = 0.12f, blurRadius = 4.dp, offsetY = 0.dp)
                                     } else Modifier
                                 )
                                 .clip(RoundedCornerShape(999.dp))
@@ -1507,8 +1507,8 @@ fun FullPlayerOverlay(
                                 .then(
                                     if (qActive) {
                                         Modifier
-                                            .tidoDropShadow(alpha = 0.32f, blurRadius = 7.dp, offsetY = 3.dp)
-                                            .tidoDropShadow(color = accent, alpha = 0.20f, blurRadius = 6.dp, offsetY = 0.dp)
+                                            .tidoDropShadow(alpha = 0.18f, blurRadius = 5.dp, offsetY = 2.dp)
+                                            .tidoDropShadow(color = accent, alpha = 0.12f, blurRadius = 4.dp, offsetY = 0.dp)
                                     } else Modifier
                                 )
                                 .clip(RoundedCornerShape(999.dp))
@@ -1540,8 +1540,8 @@ fun FullPlayerOverlay(
                     Spacer(Modifier.weight(1f))
                     Box(
                         modifier = Modifier
-                            .tidoDropShadow(alpha = 0.44f, blurRadius = 13.dp, offsetY = 7.dp)
-                            .tidoDropShadow(alpha = 0.28f, blurRadius = 4.dp, offsetY = 2.dp)
+                            .tidoDropShadow(alpha = 0.24f, blurRadius = 9.dp, offsetY = 4.dp)
+                            .tidoDropShadow(alpha = 0.14f, blurRadius = 3.dp, offsetY = 1.5.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
                             .border(
@@ -1646,8 +1646,8 @@ fun FullPlayerOverlay(
                     Spacer(Modifier.width(10.dp))
                     Row(
                         modifier = Modifier
-                            .tidoDropShadow(alpha = 0.42f, blurRadius = 13.dp, offsetY = 7.dp)
-                            .tidoDropShadow(alpha = 0.26f, blurRadius = 4.dp, offsetY = 2.dp)
+                            .tidoDropShadow(alpha = 0.22f, blurRadius = 9.dp, offsetY = 4.dp)
+                            .tidoDropShadow(alpha = 0.13f, blurRadius = 3.dp, offsetY = 1.5.dp)
                             .clip(RoundedCornerShape(999.dp))
                             .background(Color(0x16FFFFFF))
                             .border(
@@ -1836,12 +1836,12 @@ fun FullPlayerOverlay(
                             .drawBehind {
                                 val ringR = 32.dp.toPx()
                                 // Drop shadow halus agar tombol Play terasa melayang
-                                val shadowCenter = Offset(center.x, center.y + 8.dp.toPx())
-                                val shadowR = ringR + 11.dp.toPx()
+                                val shadowCenter = Offset(center.x, center.y + 5.dp.toPx())
+                                val shadowR = ringR + 8.dp.toPx()
                                 drawCircle(
                                     brush = Brush.radialGradient(
-                                        0.00f to Color.Black.copy(alpha = 0.34f),
-                                        0.58f to Color.Black.copy(alpha = 0.22f),
+                                        0.00f to Color.Black.copy(alpha = 0.18f),
+                                        0.55f to Color.Black.copy(alpha = 0.10f),
                                         1.00f to Color.Transparent,
                                         center = shadowCenter,
                                         radius = shadowR
@@ -2535,24 +2535,20 @@ private fun FpMoreActionRow(
 
 private val ArrowRightIcon: ImageVector by lazy {
     ImageVector.Builder(
-        name = "TidoArrowRight",
+        name = "ArrowRight",
         defaultWidth = 24.dp,
         defaultHeight = 24.dp,
         viewportWidth = 24f,
         viewportHeight = 24f
     ).apply {
         path(
-            fill = null,
             stroke = SolidColor(Color.White),
-            strokeLineWidth = 2.1f,
+            strokeLineWidth = 2f,
             strokeLineCap = StrokeCap.Round,
             strokeLineJoin = StrokeJoin.Round
         ) {
-            moveTo(5f, 12f)
-            lineTo(19f, 12f)
-            moveTo(13f, 6f)
-            lineTo(19f, 12f)
-            lineTo(13f, 18f)
+            moveTo(5f, 12f); lineTo(19f, 12f)
+            moveTo(13f, 6f); lineTo(19f, 12f); lineTo(13f, 18f)
         }
     }.build()
 }
@@ -2629,8 +2625,8 @@ private fun PlayerPillButton(
     Row(
         modifier = modifier
             .height(38.dp)
-            .tidoDropShadow(alpha = 0.44f, blurRadius = 8.dp, offsetY = 4.dp, spread = (-1).dp)
-            .tidoDropShadow(alpha = 0.26f, blurRadius = 3.dp, offsetY = 2.dp)
+            .tidoDropShadow(alpha = 0.22f, blurRadius = 6.dp, offsetY = 3.dp, spread = (-1).dp)
+            .tidoDropShadow(alpha = 0.12f, blurRadius = 2.5.dp, offsetY = 1.5.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(Brush.verticalGradient(listOf(Color(0xA31C222E), Color(0xB810151E))))
             .border(
