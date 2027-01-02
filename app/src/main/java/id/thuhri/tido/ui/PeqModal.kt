@@ -114,6 +114,30 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.ceil
+import kotlin.math.exp
 
 object PeqIcons {
     val Equalizer: ImageVector by lazy {
@@ -351,15 +375,14 @@ private fun computeAutoPreampDb(bands: List<PeqBand>, fs: Double = 48000.0): Dou
     val bqs = bands.mapNotNull { buildBiquad(it, fs) }
     if (bqs.isEmpty()) return 0.0
     var maxDb = 0.0
-    val minLog = log10(20.0)
-    val maxLog = log10(20000.0)
-    for (i in 0..220) {
-        val f = 10.0.pow(minLog + (maxLog - minLog) * (i / 220.0))
+    val fMin = 20.0
+    val fMax = minOf(20000.0, fs * 0.45)
+    for (i in 0..180) {
+        val f = fMin * (fMax / fMin).pow(i / 180.0)
         val d = responseDbAt(f, bqs, 0.0, fs)
         if (d > maxDb) maxDb = d
     }
-    val rounded = ((-maxDb) * 10.0).roundToInt() / 10.0
-    return rounded.coerceIn(-24.0, 12.0)
+    return if (maxDb > 0.0) (-ceil(maxDb * 10.0) / 10.0).coerceIn(-24.0, 0.0) else 0.0
 }
 
 private fun formatFreqShort(hz: Double): String {
@@ -400,20 +423,21 @@ private fun exportApoText(cfg: PeqConfig): String {
 
 private fun parseApoText(raw: String, base: PeqConfig): PeqConfig? {
     var preamp = base.preampDb
+    var hasPreamp = false
     val parsedBands = ArrayList<PeqBand>()
     val preampRx = Regex("""^\s*Preamp\s*:\s*([+-]?\d+(?:[.,]\d+)?)\s*dB""", RegexOption.IGNORE_CASE)
     val filterRx = Regex(
-        """^\s*Filter(?:\s+\d+)?\s*:\s*(ON|OFF)\s+([A-Z]+)\s+Fc\s+([\d.,]+)\s*Hz(?:\s+Gain\s+([+-]?\d+(?:[.,]\d+)?)\s*dB)?(?:\s+Q\s+([\d.,]+))?""",
+        """^\s*Filter(?:\s+\d+)?\s*:\s*(ON|OFF)\s+([A-Z0-9]+)\s+Fc\s+([\d.,]+)\s*Hz(?:\s+Gain\s+([+-]?\d+(?:[.,]\d+)?)\s*dB)?(?:\s+Q\s+([\d.,]+))?""",
         RegexOption.IGNORE_CASE
     )
-    val lines = raw.lines()
-    for (line in lines) {
+    for (line in raw.lines()) {
         val t = line.trim()
         if (t.isNotEmpty() && !t.startsWith("#")) {
             val pm = preampRx.find(t)
             if (pm != null) {
                 preamp = (pm.groupValues[1].replace(',', '.').toDoubleOrNull() ?: preamp).coerceIn(-24.0, 12.0)
-            } else {
+                hasPreamp = true
+            } else if (parsedBands.size < 32) {
                 val fm = filterRx.find(t)
                 if (fm != null) {
                     val on = fm.groupValues[1].equals("ON", ignoreCase = true)
@@ -430,15 +454,20 @@ private fun parseApoText(raw: String, base: PeqConfig): PeqConfig? {
                     if (type.isNotEmpty()) {
                         val fc = (fm.groupValues[3].replace(',', '.').toDoubleOrNull() ?: 1000.0).coerceIn(10.0, 24000.0)
                         val gn = (fm.groupValues[4].replace(',', '.').toDoubleOrNull() ?: 0.0).coerceIn(-24.0, 24.0)
-                        val q = (fm.groupValues[5].replace(',', '.').toDoubleOrNull() ?: if (type == "LS" || type == "HS" || type == "HP" || type == "LP") 0.71 else 1.41).coerceIn(0.1, 24.0)
+                        val defQ = if (type == "LS" || type == "HS" || type == "HP" || type == "LP") 0.71 else 1.41
+                        val q = (fm.groupValues[5].replace(',', '.').toDoubleOrNull() ?: defQ).coerceIn(0.1, 24.0)
                         parsedBands.add(PeqBand(on = on, type = type, freq = fc, gain = gn, q = q))
                     }
                 }
             }
         }
     }
-    if (parsedBands.isEmpty()) return null
-    return base.copy(preampDb = preamp, bands = parsedBands)
+    if (parsedBands.isEmpty() && !hasPreamp) return null
+    return base.copy(
+        enabled = true,
+        preampDb = preamp,
+        bands = if (parsedBands.isNotEmpty()) parsedBands else base.bands
+    )
 }
 
 private fun loadPresetsMap(ctx: Context): LinkedHashMap<String, PeqConfig> {
@@ -486,6 +515,7 @@ private data class BandNumberEdit(
     val initialText: String
 )
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PeqModalOverlay(
     visible: Boolean,
@@ -500,6 +530,9 @@ fun PeqModalOverlay(
     val scope = rememberCoroutineScope()
     val accent = remember(ambient) { eqAccentColor(ambient) }
     val bandListState = rememberLazyListState()
+    val portraitListState = rememberLazyListState()
+    val landScrollState = rememberScrollState()
+    val accentSoft = remember(ambient) { fpAccentSoftColor(ambient) }
 
     var cfg by remember { mutableStateOf(AudioPathHelper.loadPeq(ctx)) }
     var pathSnap by remember { mutableStateOf(parseAudioPathSnap(ctx)) }
@@ -522,7 +555,12 @@ fun PeqModalOverlay(
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var numEdit by remember { mutableStateOf<BandNumberEdit?>(null) }
 
+    val spectrumRaw = remember { FloatArray(32) }
     val spectrumBuf = remember { FloatArray(32) }
+    val spectrumPeakBuf = remember { FloatArray(32) }
+    val spectrumHoldMs = remember { LongArray(32) }
+    val spectrumPeakVel = remember { FloatArray(32) }
+    val spectrumTarget = remember { FloatArray(32) }
     var spectrumTick by remember { mutableIntStateOf(0) }
 
     fun showBanner(msg: String, warn: Boolean = false) {
@@ -560,11 +598,54 @@ fun PeqModalOverlay(
     LaunchedEffect(visible) {
         if (visible) {
             refreshAllFromPrefs()
+            var lastDataMs = 0L
+            var lastFrameMs = 0L
+            var wasAlive = false
             while (visible) {
-                if (SpectrumBridge.readInto(spectrumBuf)) {
-                    spectrumTick += 1
+                val now = System.currentTimeMillis()
+                val hasNew = SpectrumBridge.readInto(spectrumRaw)
+                if (hasNew) {
+                    for (i in 0 until 32) {
+                        spectrumTarget[i] = spectrumRaw[i].coerceIn(0f, 1f)
+                    }
+                    lastDataMs = now
                 }
-                delay(48L)
+                val stale = (now - lastDataMs) > 650L
+                val dt = if (lastFrameMs > 0L) ((now - lastFrameMs) / 1000f).coerceIn(0.001f, 0.05f) else (1f / 60f)
+                lastFrameMs = now
+                val atk = 1f - exp(-dt / 0.032f)
+                val rel = 1f - exp(-dt / 0.135f)
+                var alive = !stale
+                for (i in 0 until 32) {
+                    val tgt = if (stale) 0f else spectrumTarget[i]
+                    val cur = spectrumBuf[i]
+                    val k = if (tgt > cur) atk else rel
+                    var nxt = cur + (tgt - cur) * k
+                    if (nxt < 0.002f && tgt == 0f) nxt = 0f
+                    spectrumBuf[i] = nxt
+
+                    var pk = spectrumPeakBuf[i]
+                    if (nxt >= pk) {
+                        pk = nxt
+                        spectrumHoldMs[i] = now + 220L
+                        spectrumPeakVel[i] = 0f
+                    } else if (now >= spectrumHoldMs[i]) {
+                        val vel = spectrumPeakVel[i] + 1.5f * dt
+                        spectrumPeakVel[i] = vel
+                        pk = (pk - vel * dt).coerceAtLeast(nxt)
+                        if (pk < 0.002f && nxt == 0f) pk = 0f
+                    }
+                    spectrumPeakBuf[i] = pk
+                    if (nxt > 0.002f || pk > 0.002f) alive = true
+                }
+                if (alive || hasNew || wasAlive) {
+                    spectrumTick += 1
+                    wasAlive = alive
+                    delay(16L)
+                } else {
+                    lastFrameMs = 0L
+                    delay(50L)
+                }
             }
         }
     }
@@ -605,308 +686,317 @@ fun PeqModalOverlay(
             AmbientBackdropLayer(ambient = ambient, solidLite = solidLite)
             Box(modifier = Modifier.fillMaxSize().background(Color(0xC2090B11)))
 
-            Column(
-                modifier = Modifier
+            val uiCfg = LocalConfiguration.current
+            val isLandscape = uiCfg.screenWidthDp > uiCfg.screenHeightDp && uiCfg.screenWidthDp >= 580
+            val layoutDir = LocalLayoutDirection.current
+            val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+
+            val outerPadMod = if (isLandscape) {
+                Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
+                    .padding(
+                        start = safeInsets.calculateStartPadding(layoutDir).coerceAtLeast(12.dp),
+                        end = safeInsets.calculateEndPadding(layoutDir).coerceAtLeast(12.dp),
+                        top = safeInsets.calculateTopPadding().coerceAtLeast(6.dp),
+                        bottom = safeInsets.calculateBottomPadding().coerceAtLeast(6.dp)
+                    )
                     .imePadding()
-            ) {
-                // Header
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .padding(
+                        start = 6.dp,
+                        end = 6.dp,
+                        top = safeInsets.calculateTopPadding().coerceAtLeast(6.dp),
+                        bottom = safeInsets.calculateBottomPadding().coerceAtLeast(6.dp)
+                    )
+                    .imePadding()
+            }
+
+            val cardShape = RoundedCornerShape(if (isLandscape) 16.dp else 18.dp)
+            val cardMaxW = if (isLandscape) 1020.dp else 560.dp
+
+            val renderPathCard: @Composable () -> Unit = {
+                AudioPathInfoCard(
+                    snap = pathSnap,
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    onCheckClick = {
+                        pathSnap = parseAudioPathSnap(ctx)
+                        devPresetChoice = pathSnap.boundPreset
+                        showBanner("Status jalur audio diperbarui")
+                    }
+                )
+            }
+
+            val renderTogglesRow: @Composable (Boolean) -> Unit = { landscape ->
+                val usbDisabled = pathSnap.sdkInt < 34 && !cfg.bitPerfectUsb
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "Parametric EQ & Audio Path",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = TidoColors.TextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        val sub = when {
-                            curPreset.isNotBlank() && isDirty -> "$curPreset • Diubah"
-                            curPreset.isNotBlank() -> curPreset
-                            else -> "Preset kustom"
+                    PeqToggleCard(
+                        title = "PEQ",
+                        subtitle = if (cfg.enabled) "Aktif" else "Mati",
+                        checked = cfg.enabled,
+                        enabled = true,
+                        accent = accent,
+                        accentSoft = accentSoft,
+                        compact = landscape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        commitImmediate(cfg.copy(enabled = !cfg.enabled))
+                        isDirty = true
+                    }
+                    PeqToggleCard(
+                        title = "Limiter",
+                        subtitle = if (cfg.limiter) "Aktif" else "Mati",
+                        checked = cfg.limiter,
+                        enabled = true,
+                        accent = accent,
+                        accentSoft = accentSoft,
+                        compact = landscape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        commitImmediate(cfg.copy(limiter = !cfg.limiter))
+                        isDirty = true
+                    }
+                    PeqToggleCard(
+                        title = "USB BP",
+                        subtitle = when {
+                            cfg.bitPerfectUsb -> "Aktif • API 34+"
+                            pathSnap.sdkInt < 34 -> "Butuh API 34+"
+                            else -> "API 34+"
+                        },
+                        checked = cfg.bitPerfectUsb,
+                        enabled = !usbDisabled,
+                        accent = accent,
+                        accentSoft = accentSoft,
+                        compact = landscape,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        val nextVal = !cfg.bitPerfectUsb
+                        commitImmediate(cfg.copy(bitPerfectUsb = nextVal))
+                        isDirty = true
+                        showBanner(if (nextVal) "USB bit-perfect diaktifkan" else "USB bit-perfect dimatikan")
+                    }
+                }
+            }
+
+            val renderDriverCard: @Composable (Boolean) -> Unit = { landscape ->
+                DriverOutputCard(
+                    selectedMode = cfg.aaudioMode,
+                    aaSupported = pathSnap.aaudioSupported,
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    landscape = landscape,
+                    onSelectMode = { mode ->
+                        commitImmediate(cfg.copy(aaudioMode = mode, aaudioMmap = mode != 0))
+                        val msg = when (mode) {
+                            1 -> "AAudio Shared (Low-Latency) dipilih"
+                            2 -> "AAudio Exclusive (MMAP) dipilih — pastikan volume kecil saat tes"
+                            else -> "Driver Standar (AudioTrack) dipilih"
                         }
-                        Text(sub, fontSize = 12.sp, color = TidoColors.TextMuted)
+                        showBanner(msg, warn = mode == 2)
+                        scope.launch {
+                            delay(450L)
+                            pathSnap = parseAudioPathSnap(ctx)
+                            delay(750L)
+                            pathSnap = parseAudioPathSnap(ctx)
+                        }
+                    }
+                )
+            }
+
+            val renderVizBlock: @Composable (Dp, Boolean) -> Unit = { graphHeight, compact ->
+                PeqResponseGraphCard(
+                    cfg = cfg,
+                    selectedBandIdx = selectedBandIdx,
+                    spectrumBuf = spectrumBuf,
+                    spectrumPeakBuf = spectrumPeakBuf,
+                    spectrumTick = spectrumTick,
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    canvasHeight = graphHeight,
+                    onSelectBand = { idx -> selectedBandIdx = idx },
+                    onDragBand = { idx, newFreq, newGain ->
+                        if (idx in cfg.bands.indices) {
+                            val nextBands = cfg.bands.toMutableList()
+                            val b = nextBands[idx]
+                            val roundedGain = ((newGain * 10.0).roundToInt() / 10.0).coerceIn(-24.0, 24.0)
+                            nextBands[idx] = b.copy(
+                                freq = newFreq.coerceIn(10.0, 24000.0),
+                                gain = if (b.type == "HP" || b.type == "LP") b.gain else roundedGain
+                            )
+                            stageUpdate(cfg.copy(bands = nextBands))
+                        }
+                    }
+                )
+                Spacer(Modifier.height(if (compact) 5.dp else 7.dp))
+                PeqPreampRow(
+                    preampDb = cfg.preampDb,
+                    accent = accent,
+                    accentSoft = accentSoft,
+                    compact = compact,
+                    onChange = { r -> stageUpdate(cfg.copy(preampDb = r)) },
+                    onAutoClick = {
+                        val fs = if (pathSnap.sampleRate > 0) pathSnap.sampleRate.toDouble() else 48000.0
+                        val auto = computeAutoPreampDb(cfg.bands, fs)
+                        commitImmediate(cfg.copy(preampDb = auto))
+                        isDirty = true
+                        showBanner("Preamp otomatis: ${formatDb(auto)} dB")
+                    }
+                )
+            }
+
+            val addBandAction: () -> Unit = {
+                if (cfg.bands.size >= 24) {
+                    showBanner("Maksimal 24 band", warn = true)
+                } else {
+                    val nextBands = cfg.bands + PeqBand(true, "PK", 1000.0, 0.0, 1.41)
+                    commitImmediate(cfg.copy(bands = nextBands))
+                    isDirty = true
+                    selectedBandIdx = nextBands.lastIndex
+                    scope.launch { bandListState.animateScrollToItem(nextBands.lastIndex) }
+                }
+            }
+
+            val renderSubbar: @Composable (Boolean) -> Unit = { compact ->
+                val activeCount = cfg.bands.count { it.on }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(accent.copy(alpha = 0.22f))
+                            .border(1.dp, accent.copy(alpha = 0.58f), RoundedCornerShape(8.dp))
+                            .clickable(onClick = addBandAction)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("+ Band", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = accentSoft, maxLines = 1)
                     }
                     Box(
                         modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x22FFFFFF))
-                            .border(1.dp, TidoColors.BorderGlass, RoundedCornerShape(999.dp))
-                            .clickable(onClick = onClose)
-                            .padding(horizontal = 16.dp, vertical = 7.dp)
+                            .height(26.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x0FFFFFFF))
+                            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(8.dp))
+                            .clickable {
+                                val defBands = PeqConfig.defaultConfig().bands
+                                commitImmediate(cfg.copy(preampDb = 0.0, bands = defBands))
+                                curPreset = ""
+                                isDirty = false
+                                selectedBandIdx = 0
+                                scope.launch { bandListState.animateScrollToItem(0) }
+                                showBanner("Band & preamp di-reset ke flat (10 band)")
+                            }
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text("Tutup", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                        Text("Reset Flat", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE2E8F0), maxLines = 1)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "$activeCount/${cfg.bands.size} band aktif",
+                        fontSize = 10.5.sp,
+                        color = Color(0xD994A3B8),
+                        maxLines = 1
+                    )
+                }
+            }
+
+            val renderBandCarousel: @Composable (Dp, Dp, Dp, Dp, Dp, Boolean) -> Unit = { cardW, cardH, addW, cardGap, sidePad, compact ->
+                LazyRow(
+                    state = bandListState,
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(cardGap),
+                    contentPadding = PaddingValues(horizontal = sidePad, vertical = 2.dp)
+                ) {
+                    itemsIndexed(cfg.bands, key = { i, _ -> "peq_band_$i" }) { idx, band ->
+                        PeqBandCard(
+                            index = idx,
+                            band = band,
+                            selected = idx == selectedBandIdx,
+                            canRemove = cfg.bands.size > 1,
+                            accent = accent,
+                            accentSoft = accentSoft,
+                            cardWidth = cardW,
+                            cardHeight = cardH,
+                            compact = compact,
+                            onSelect = { selectedBandIdx = idx },
+                            onToggleOn = {
+                                val next = cfg.bands.toMutableList()
+                                next[idx] = band.copy(on = !band.on)
+                                commitImmediate(cfg.copy(bands = next))
+                                isDirty = true
+                            },
+                            onChangeType = { t ->
+                                val next = cfg.bands.toMutableList()
+                                next[idx] = band.copy(type = t)
+                                commitImmediate(cfg.copy(bands = next))
+                                isDirty = true
+                            },
+                            onChangeGain = { g ->
+                                val next = cfg.bands.toMutableList()
+                                next[idx] = band.copy(gain = ((g * 10.0).roundToInt() / 10.0).coerceIn(-24.0, 24.0))
+                                stageUpdate(cfg.copy(bands = next))
+                            },
+                            onEditGain = {
+                                numEdit = BandNumberEdit(idx, "GAIN", "Gain #${idx + 1} (dB)", formatDb(band.gain))
+                            },
+                            onEditFreq = {
+                                numEdit = BandNumberEdit(idx, "FREQ", "Freq #${idx + 1} (Hz)", formatFreqInput(band.freq))
+                            },
+                            onEditQ = {
+                                numEdit = BandNumberEdit(idx, "Q", "Q Factor #${idx + 1}", String.format(Locale.US, "%.2f", band.q))
+                            },
+                            onRemove = {
+                                val next = cfg.bands.toMutableList()
+                                next.removeAt(idx)
+                                commitImmediate(cfg.copy(bands = next))
+                                isDirty = true
+                                selectedBandIdx = selectedBandIdx.coerceIn(0, next.lastIndex)
+                            }
+                        )
+                    }
+                    item(key = "peq_add_band") {
+                        PeqAddBandCard(
+                            width = addW,
+                            height = cardH,
+                            enabled = cfg.bands.size < 24,
+                            accent = accent,
+                            accentSoft = accentSoft,
+                            compact = compact,
+                            onClick = addBandAction
+                        )
                     }
                 }
+            }
 
-                // Scrollable Body
+            val renderMiniNav: @Composable (Dp, Dp, Dp, Boolean) -> Unit = { cardW, addW, cardGap, compact ->
+                PeqMiniMapNavigator(
+                    listState = bandListState,
+                    cfg = cfg,
+                    sampleRate = if (pathSnap.sampleRate > 0) pathSnap.sampleRate.toDouble() else 48000.0,
+                    cardWidth = cardW,
+                    addCardWidth = addW,
+                    cardGap = cardGap,
+                    accent = accent,
+                    compact = compact
+                )
+            }
+
+            val renderBottomSections: @Composable () -> Unit = {
                 Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 14.dp, vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(11.dp)
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // 1. Audio Path Info Card
-                    AudioPathInfoCard(
-                        snap = pathSnap,
-                        accent = accent,
-                        onCheckClick = {
-                            pathSnap = parseAudioPathSnap(ctx)
-                            devPresetChoice = pathSnap.boundPreset
-                            showBanner("Status jalur audio diperbarui")
-                        }
-                    )
-
-                    // 2. Three Toggle Cards: PEQ / Limiter / USB BP
-                    val usbDisabled = pathSnap.sdkInt < 34 && !cfg.bitPerfectUsb
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        PeqToggleCard(
-                            title = "PEQ",
-                            subtitle = if (cfg.enabled) "Aktif" else "Mati",
-                            checked = cfg.enabled,
-                            enabled = true,
-                            accent = accent,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            commitImmediate(cfg.copy(enabled = !cfg.enabled))
-                            isDirty = true
-                        }
-                        PeqToggleCard(
-                            title = "Limiter",
-                            subtitle = if (cfg.limiter) "Aktif" else "Mati",
-                            checked = cfg.limiter,
-                            enabled = true,
-                            accent = accent,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            commitImmediate(cfg.copy(limiter = !cfg.limiter))
-                            isDirty = true
-                        }
-                        PeqToggleCard(
-                            title = "USB BP",
-                            subtitle = when {
-                                cfg.bitPerfectUsb -> "Aktif • API 34+"
-                                pathSnap.sdkInt < 34 -> "Butuh API 34+"
-                                else -> "API 34+"
-                            },
-                            checked = cfg.bitPerfectUsb,
-                            enabled = !usbDisabled,
-                            accent = accent,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            val nextVal = !cfg.bitPerfectUsb
-                            commitImmediate(cfg.copy(bitPerfectUsb = nextVal))
-                            isDirty = true
-                            showBanner(if (nextVal) "USB bit-perfect diaktifkan" else "USB bit-perfect dimatikan")
-                        }
-                    }
-
-                    // 3. Driver Output Card
-                    DriverOutputCard(
-                        selectedMode = cfg.aaudioMode,
-                        accent = accent,
-                        onSelectMode = { mode ->
-                            commitImmediate(cfg.copy(aaudioMode = mode, aaudioMmap = mode != 0))
-                            val msg = when (mode) {
-                                1 -> "AAudio Shared (Low-Latency) dipilih"
-                                2 -> "AAudio Exclusive (MMAP) dipilih — pastikan volume kecil saat tes"
-                                else -> "Driver Standar (AudioTrack) dipilih"
-                            }
-                            showBanner(msg, warn = mode == 2)
-                            scope.launch {
-                                delay(450L)
-                                pathSnap = parseAudioPathSnap(ctx)
-                                delay(750L)
-                                pathSnap = parseAudioPathSnap(ctx)
-                            }
-                        }
-                    )
-
-                    // 4. Interactive PEQ Curve + Live Spectrum Graph
-                    PeqResponseGraphCard(
-                        cfg = cfg,
-                        selectedBandIdx = selectedBandIdx,
-                        spectrumBuf = spectrumBuf,
-                        spectrumTick = spectrumTick,
-                        accent = accent,
-                        onSelectBand = { idx -> selectedBandIdx = idx },
-                        onDragBand = { idx, newFreq, newGain ->
-                            if (idx in cfg.bands.indices) {
-                                val nextBands = cfg.bands.toMutableList()
-                                val b = nextBands[idx]
-                                nextBands[idx] = b.copy(
-                                    freq = newFreq.coerceIn(10.0, 24000.0),
-                                    gain = if (b.type == "HP" || b.type == "LP") b.gain else newGain.coerceIn(-24.0, 24.0)
-                                )
-                                stageUpdate(cfg.copy(bands = nextBands))
-                            }
-                        }
-                    )
-
-                    // 5. Preamp Row
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Preamp: ", fontSize = 13.sp, color = TidoColors.TextMuted)
-                        Text(
-                            "${formatDb(cfg.preampDb)} dB",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White
-                        )
-                        Slider(
-                            value = cfg.preampDb.toFloat().coerceIn(-24f, 12f),
-                            onValueChange = { v ->
-                                val r = (v * 10f).roundToInt() / 10.0
-                                stageUpdate(cfg.copy(preampDb = r))
-                            },
-                            valueRange = -24f..12f,
-                            colors = SliderDefaults.colors(
-                                thumbColor = Color.White,
-                                activeTrackColor = accent,
-                                inactiveTrackColor = Color(0x30FFFFFF)
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 8.dp)
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color(0x1EFFFFFF))
-                                .border(1.dp, TidoColors.BorderGlass, RoundedCornerShape(999.dp))
-                                .clickable {
-                                    val auto = computeAutoPreampDb(cfg.bands)
-                                    commitImmediate(cfg.copy(preampDb = auto))
-                                    isDirty = true
-                                    showBanner("Preamp otomatis: ${formatDb(auto)} dB")
-                                }
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Text("Auto", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White)
-                        }
-                    }
-
-                    // 6. Band Action Bar
-                    val activeCount = cfg.bands.count { it.on }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SmallGlassButton(label = "+ Band", onClick = {
-                            if (cfg.bands.size >= 20) {
-                                showBanner("Maksimal 20 band", warn = true)
-                            } else {
-                                val nextBands = cfg.bands + PeqBand(true, "PK", 1000.0, 0.0, 1.41)
-                                commitImmediate(cfg.copy(bands = nextBands))
-                                isDirty = true
-                                selectedBandIdx = nextBands.lastIndex
-                                scope.launch { bandListState.animateScrollToItem(nextBands.lastIndex) }
-                            }
-                        })
-                        SmallGlassButton(label = "Reset Flat", onClick = {
-                            val flatBands = cfg.bands.map { it.copy(gain = 0.0) }
-                            commitImmediate(cfg.copy(preampDb = 0.0, bands = flatBands))
-                            curPreset = ""
-                            isDirty = false
-                            showBanner("Semua gain di-reset ke 0.0 dB")
-                        })
-                        Spacer(Modifier.weight(1f))
-                        Text(
-                            "$activeCount/${cfg.bands.size} band aktif",
-                            fontSize = 11.5.sp,
-                            color = TidoColors.TextMuted
-                        )
-                    }
-
-                    // 7. Horizontal Band Cards
-                    LazyRow(
-                        state = bandListState,
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(9.dp),
-                        contentPadding = PaddingValues(vertical = 2.dp)
-                    ) {
-                        itemsIndexed(cfg.bands, key = { i, _ -> "peq_band_$i" }) { idx, band ->
-                            PeqBandCard(
-                                index = idx,
-                                band = band,
-                                selected = idx == selectedBandIdx,
-                                canRemove = cfg.bands.size > 1,
-                                accent = accent,
-                                onSelect = { selectedBandIdx = idx },
-                                onToggleOn = {
-                                    val next = cfg.bands.toMutableList()
-                                    next[idx] = band.copy(on = !band.on)
-                                    commitImmediate(cfg.copy(bands = next))
-                                    isDirty = true
-                                },
-                                onChangeType = { t ->
-                                    val next = cfg.bands.toMutableList()
-                                    next[idx] = band.copy(type = t)
-                                    commitImmediate(cfg.copy(bands = next))
-                                    isDirty = true
-                                },
-                                onChangeGain = { g ->
-                                    val next = cfg.bands.toMutableList()
-                                    next[idx] = band.copy(gain = (g * 10.0).roundToInt() / 10.0)
-                                    stageUpdate(cfg.copy(bands = next))
-                                },
-                                onChangeFreq = { f ->
-                                    val next = cfg.bands.toMutableList()
-                                    next[idx] = band.copy(freq = f.coerceIn(10.0, 24000.0))
-                                    stageUpdate(cfg.copy(bands = next))
-                                },
-                                onChangeQ = { q ->
-                                    val next = cfg.bands.toMutableList()
-                                    next[idx] = band.copy(q = ((q * 100.0).roundToInt() / 100.0).coerceIn(0.1, 24.0))
-                                    stageUpdate(cfg.copy(bands = next))
-                                },
-                                onEditGain = {
-                                    numEdit = BandNumberEdit(idx, "GAIN", "Gain #${idx + 1} (dB)", formatDb(band.gain))
-                                },
-                                onEditFreq = {
-                                    numEdit = BandNumberEdit(idx, "FREQ", "Freq #${idx + 1} (Hz)", formatFreqInput(band.freq))
-                                },
-                                onEditQ = {
-                                    numEdit = BandNumberEdit(idx, "Q", "Q Factor #${idx + 1}", String.format(Locale.US, "%.2f", band.q))
-                                },
-                                onRemove = {
-                                    val next = cfg.bands.toMutableList()
-                                    next.removeAt(idx)
-                                    commitImmediate(cfg.copy(bands = next))
-                                    isDirty = true
-                                    selectedBandIdx = selectedBandIdx.coerceIn(0, next.lastIndex)
-                                }
-                            )
-                        }
-                    }
-
-                    // 8. Horizontal Scroll Slider for Band Cards
-                    PeqBandScrollSlider(
-                        listState = bandListState,
-                        itemCount = cfg.bands.size,
-                        accent = accent
-                    )
-
-                    // 9. Preset Lokal Card
-                    PeqGlassCard {
+                    PeqSectionBox {
                         Text("Preset Lokal", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color.White)
                         Spacer(Modifier.height(8.dp))
                         Row(
@@ -955,7 +1045,7 @@ fun PeqModalOverlay(
                     }
 
                     // 10. Auto Preset per Perangkat Card
-                    PeqGlassCard {
+                    PeqSectionBox {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
@@ -1082,7 +1172,7 @@ fun PeqModalOverlay(
                     }
 
                     // 11. Import / Export AutoEQ (Equalizer APO)
-                    PeqGlassCard {
+                    PeqSectionBox {
                         Text(
                             "Import / Export AutoEQ (Equalizer APO)",
                             fontSize = 13.sp,
@@ -1138,8 +1228,188 @@ fun PeqModalOverlay(
                             }
                         }
                     }
+                }
+            }
 
-                    Spacer(Modifier.height(20.dp))
+            BoxWithConstraints(
+                modifier = outerPadMod,
+                contentAlignment = if (isLandscape) Alignment.Center else Alignment.BottomCenter
+            ) {
+                val availH = maxHeight
+                val cardMaxH = (availH * (if (isLandscape) 0.94f else 0.94f)).coerceAtLeast(260.dp)
+
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = cardMaxW)
+                        .fillMaxWidth()
+                        .heightIn(max = cardMaxH)
+                        .clip(cardShape)
+                        .background(Color(0xFF0B0E14))
+                        .background(
+                            Brush.verticalGradient(
+                                0.00f to accent.copy(alpha = 0.16f),
+                                0.34f to Color(0xF70D1118),
+                                1.00f to Color(0xFF0B0E14)
+                            )
+                        )
+                        .border(1.dp, accent.copy(alpha = 0.26f), cardShape)
+                ) {
+                    // Header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xA60B0E14))
+                            .padding(
+                                horizontal = if (isLandscape) 12.dp else 14.dp,
+                                vertical = if (isLandscape) 6.dp else 10.dp
+                            ),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                "Parametric EQ & Audio Path",
+                                fontSize = if (isLandscape) 13.5.sp else 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = Color(0xFFF8FAFC),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            val sub = when {
+                                curPreset.isNotBlank() && isDirty -> "$curPreset • Diubah"
+                                curPreset.isNotBlank() -> curPreset
+                                else -> "Preset kustom"
+                            }
+                            Text(
+                                sub,
+                                fontSize = if (isLandscape) 9.5.sp else 10.5.sp,
+                                color = Color(0x9EE2E8F0),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Box(
+                            modifier = Modifier
+                                .height(26.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(Color(0x0FFFFFFF))
+                                .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(8.dp))
+                                .clickable(onClick = onClose)
+                                .padding(horizontal = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("Tutup", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE2E8F0))
+                        }
+                    }
+                    Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0x12FFFFFF)))
+
+                    if (isLandscape) {
+                        // Urutan landscape (M3): Main Split -> Toggles -> Driver -> Path -> Bottom Boxes
+                        val rawGraphH = (cardMaxH - 152.dp).coerceIn(148.dp, 232.dp)
+                        val bandCardH = (rawGraphH - 25.dp).coerceAtLeast(166.dp)
+                        val graphH = bandCardH + 25.dp
+                        val cardW = 118.dp
+                        val addW = 76.dp
+                        val cardGap = 6.dp
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth()
+                                .verticalScroll(landScrollState)
+                                .padding(start = 12.dp, end = 12.dp, top = 7.dp, bottom = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                // Kolom kiri: Grafik EQ + Spektrum + Preamp
+                                Column(
+                                    modifier = Modifier
+                                        .weight(0.44f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(Color(0x7304060A))
+                                        .border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(12.dp))
+                                        .padding(horizontal = 8.dp, vertical = 7.dp)
+                                ) {
+                                    renderVizBlock(graphH, true)
+                                }
+                                // Kolom kanan: Subbar + Carousel Band + Mini-Map
+                                Column(
+                                    modifier = Modifier.weight(0.56f),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    renderSubbar(true)
+                                    renderBandCarousel(cardW, bandCardH, addW, cardGap, 0.dp, true)
+                                    renderMiniNav(cardW, addW, cardGap, true)
+                                }
+                            }
+                            renderTogglesRow(true)
+                            renderDriverCard(true)
+                            renderPathCard()
+                            renderBottomSections()
+                        }
+                    } else {
+                        // Urutan portrait: Path -> Toggles -> Driver -> Sticky Viz+Preamp -> Subbar -> Bands -> Mini-Map -> Bottom Boxes
+                        val cardW = 124.dp
+                        val addW = 84.dp
+                        val cardGap = 7.dp
+
+                        LazyColumn(
+                            state = portraitListState,
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .fillMaxWidth(),
+                            contentPadding = PaddingValues(bottom = 16.dp)
+                        ) {
+                            item(key = "p_path") {
+                                Box(modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 8.dp)) {
+                                    renderPathCard()
+                                }
+                            }
+                            item(key = "p_toggles") {
+                                Box(modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 8.dp)) {
+                                    renderTogglesRow(false)
+                                }
+                            }
+                            item(key = "p_driver") {
+                                Box(modifier = Modifier.padding(start = 14.dp, end = 14.dp, bottom = 6.dp)) {
+                                    renderDriverCard(false)
+                                }
+                            }
+                            stickyHeader(key = "p_sticky_viz") {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(Color(0xFF0C1017))
+                                        .padding(horizontal = 14.dp, vertical = 8.dp)
+                                ) {
+                                    renderVizBlock(138.dp, false)
+                                }
+                                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0x12FFFFFF)))
+                            }
+                            item(key = "p_subbar") {
+                                Box(modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 7.dp)) {
+                                    renderSubbar(false)
+                                }
+                            }
+                            item(key = "p_bands") {
+                                renderBandCarousel(cardW, 232.dp, addW, cardGap, 14.dp, false)
+                            }
+                            item(key = "p_minimap") {
+                                Box(modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 8.dp, bottom = 10.dp)) {
+                                    renderMiniNav(cardW, addW, cardGap, false)
+                                }
+                            }
+                            item(key = "p_bottom") {
+                                Box(modifier = Modifier.padding(horizontal = 14.dp)) {
+                                    renderBottomSections()
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1304,12 +1574,14 @@ private fun PeqGlassCard(
 private fun AudioPathInfoCard(
     snap: AudioPathSnap,
     accent: Color,
+    accentSoft: Color,
     onCheckClick: () -> Unit
 ) {
     val pillLabel: String
     val pillDotColor: Color
     val pillBg: Color
     val pillBorder: Color
+    val pillText: Color
     val isFallback = snap.aaudioStatus.contains("Fallback", ignoreCase = true) ||
         snap.aaudioStatus.contains("gagal", ignoreCase = true)
 
@@ -1318,25 +1590,35 @@ private fun AudioPathInfoCard(
             val srTxt = if (snap.aaudioSampleRate > 0) "${snap.aaudioSampleRate / 1000} kHz" else ""
             pillLabel = listOf(snap.aaudioMode.ifBlank { "AAudio" }, srTxt, snap.aaudioFormat)
                 .filter { it.isNotBlank() }.joinToString(" • ")
-            pillDotColor = Color(0xFF22C55E)
-            pillBg = Color(0x2210B981)
-            pillBorder = Color(0x6622C55E)
+            pillDotColor = accentSoft
+            pillBg = accent.copy(alpha = 0.20f)
+            pillBorder = accent.copy(alpha = 0.55f)
+            pillText = accentSoft
         }
         isFallback -> {
             pillLabel = snap.aaudioStatus
-            pillDotColor = Color(0xFFF59E0B)
-            pillBg = Color(0x28F59E0B)
-            pillBorder = Color(0x77F59E0B)
+            pillDotColor = Color(0xFFFCD34D)
+            pillBg = Color(0x26F59E0B)
+            pillBorder = Color(0x66FBBF24)
+            pillText = Color(0xFFFCD34D)
         }
         else -> {
             pillLabel = if (snap.aaudioStatus.isNotBlank()) snap.aaudioStatus else "Mixer Standar"
-            pillDotColor = accent
-            pillBg = Color(0x1AFFFFFF)
-            pillBorder = Color(0x28FFFFFF)
+            pillDotColor = Color(0xFFCBD5E1)
+            pillBg = Color(0x12FFFFFF)
+            pillBorder = Color(0x1FFFFFFF)
+            pillText = Color(0xFFCBD5E1)
         }
     }
 
-    PeqGlassCard {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(Color(0x8C04060A))
+            .border(1.dp, Color(0x17FFFFFF), RoundedCornerShape(12.dp))
+            .padding(horizontal = 10.dp, vertical = 9.dp)
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1348,16 +1630,16 @@ private fun AudioPathInfoCard(
                     .clip(RoundedCornerShape(999.dp))
                     .background(pillBg)
                     .border(1.dp, pillBorder, RoundedCornerShape(999.dp))
-                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                    .padding(horizontal = 8.dp, vertical = 3.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(pillDotColor))
                     Spacer(Modifier.width(6.dp))
                     Text(
                         pillLabel,
-                        fontSize = 11.5.sp,
+                        fontSize = 10.5.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White,
+                        color = pillText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -1366,16 +1648,18 @@ private fun AudioPathInfoCard(
             Spacer(Modifier.weight(1f))
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .background(Color(0x1FFFFFFF))
-                    .border(1.dp, TidoColors.BorderGlass, RoundedCornerShape(999.dp))
+                    .height(26.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(Color(0x0FFFFFFF))
+                    .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(8.dp))
                     .clickable(onClick = onCheckClick)
-                    .padding(horizontal = 12.dp, vertical = 5.dp)
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
             ) {
-                Text("Cek", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text("Cek", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE2E8F0))
             }
         }
-        Spacer(Modifier.height(9.dp))
+        Spacer(Modifier.height(6.dp))
         val decTxt = if (snap.sampleRate > 0) "${snap.sampleRate} Hz • ${snap.channels}ch • ${snap.encoding}" else "Belum memutar (${snap.encoding})"
         InfoKvLine("Decoder", decTxt)
         val outNamePart = if (snap.outputName.isNotBlank()) " (${snap.outputName})" else ""
@@ -1418,39 +1702,61 @@ private fun PeqToggleCard(
     checked: Boolean,
     enabled: Boolean,
     accent: Color,
+    accentSoft: Color,
+    compact: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Row(
         modifier = modifier
-            .alpha(if (enabled) 1f else 0.48f)
-            .clip(RoundedCornerShape(13.dp))
-            .background(if (checked) accent.copy(alpha = 0.16f) else Color(0xB811151E))
+            .alpha(if (enabled) 1f else 0.40f)
+            .clip(RoundedCornerShape(if (compact) 10.dp else 11.dp))
+            .background(if (checked) accent.copy(alpha = 0.20f) else Color(0x0BFFFFFF))
             .border(
                 1.dp,
-                if (checked) accent.copy(alpha = 0.72f) else Color(0x1EFFFFFF),
-                RoundedCornerShape(13.dp)
+                if (checked) accent.copy(alpha = 0.62f) else Color(0x1AFFFFFF),
+                RoundedCornerShape(if (compact) 10.dp else 11.dp)
             )
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(horizontal = if (compact) 8.dp else 10.dp, vertical = if (compact) 6.dp else 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Box(
             modifier = Modifier
-                .size(16.dp)
-                .clip(RoundedCornerShape(4.dp))
-                .background(if (checked) Color.White else Color.Transparent)
-                .border(1.4.dp, if (checked) Color.White else TidoColors.TextMuted, RoundedCornerShape(4.dp)),
-            contentAlignment = Alignment.Center
-        ) {
-            if (checked) {
-                Icon(TidoIcons.Check, null, tint = TidoColors.BgDeep, modifier = Modifier.size(12.dp))
-            }
-        }
-        Spacer(Modifier.width(8.dp))
+                .size(9.dp)
+                .drawBehind {
+                    if (checked) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                0.00f to accent.copy(alpha = 0.65f),
+                                0.55f to accent.copy(alpha = 0.22f),
+                                1.00f to Color.Transparent,
+                                radius = 9.dp.toPx()
+                            ),
+                            radius = 9.dp.toPx()
+                        )
+                    }
+                }
+                .clip(CircleShape)
+                .background(if (checked) accent else Color(0x5994A3B8))
+                .border(1.dp, if (checked) accentSoft else Color(0x38FFFFFF), CircleShape)
+        )
+        Spacer(Modifier.width(if (compact) 6.dp else 8.dp))
         Column {
-            Text(title, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White, maxLines = 1)
-            Text(subtitle, fontSize = 10.sp, color = if (checked) accent else TidoColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                title,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = if (checked) Color(0xFFF8FAFC) else Color(0xD1E2E8F0),
+                maxLines = 1
+            )
+            Text(
+                subtitle,
+                fontSize = 9.5.sp,
+                color = if (checked) accentSoft else Color(0xD994A3B8),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -1458,55 +1764,111 @@ private fun PeqToggleCard(
 @Composable
 private fun DriverOutputCard(
     selectedMode: Int,
+    aaSupported: Boolean,
     accent: Color,
+    accentSoft: Color,
+    landscape: Boolean = false,
     onSelectMode: (Int) -> Unit
 ) {
-    val caption = when (selectedMode) {
-        1 -> "Shared • Low-Latency (tanpa eksklusif)"
-        2 -> "Exclusive • MMAP ketat (tanpa fallback)"
-        else -> "AudioTrack • Relaks layar aman"
+    val caption = when {
+        !aaSupported && selectedMode > 0 -> "AAudio tidak didukung"
+        selectedMode == 1 -> "Shared • Low-Latency (tanpa eksklusif)"
+        selectedMode == 2 -> "Exclusive • MMAP ketat (tanpa fallback)"
+        else -> "AudioTrack • Rekam layar aman"
     }
-    PeqGlassCard {
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Driver Output", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
-            Spacer(Modifier.width(8.dp))
-            Text(
-                caption,
-                fontSize = 10.5.sp,
-                color = TidoColors.TextMuted,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.End,
-                modifier = Modifier.weight(1f)
-            )
-        }
-        Spacer(Modifier.height(9.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-            val opts = listOf(
-                Triple(0, "Standar", "AudioTrack"),
-                Triple(1, "Shared", "AAudio Fast"),
-                Triple(2, "Exclusive", "AAudio MMAP")
-            )
+    val opts = listOf(
+        Triple(0, "Standar", "AudioTrack"),
+        Triple(1, "Shared", "AAudio Fast"),
+        Triple(2, "Exclusive", "AAudio MMAP")
+    )
+    val renderSegs: @Composable (Modifier) -> Unit = { segMod ->
+        Row(modifier = segMod, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             for ((mode, top, sub) in opts) {
                 val active = selectedMode == mode
+                val enabled = mode == 0 || aaSupported || active
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center,
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (active) accent.copy(alpha = 0.22f) else Color(0x14FFFFFF))
+                        .heightIn(min = 36.dp)
+                        .alpha(if (enabled) 1f else 0.38f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (active) accent.copy(alpha = 0.22f) else Color(0x0AFFFFFF))
                         .border(
                             1.dp,
-                            if (active) accent.copy(alpha = 0.85f) else TidoColors.BorderSoft,
-                            RoundedCornerShape(10.dp)
+                            if (active) accent.copy(alpha = 0.64f) else Color(0x1AFFFFFF),
+                            RoundedCornerShape(9.dp)
                         )
-                        .clickable { if (!active) onSelectMode(mode) }
-                        .padding(vertical = 8.dp, horizontal = 4.dp)
+                        .clickable(enabled = enabled) { if (!active) onSelectMode(mode) }
+                        .padding(vertical = 4.dp, horizontal = 6.dp)
                 ) {
-                    Text(top, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (active) Color.White else TidoColors.TextSecondary)
-                    Text(sub, fontSize = 10.sp, color = if (active) accent else TidoColors.TextDim)
+                    Text(
+                        top,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (active) Color(0xFFF8FAFC) else Color(0xD1E2E8F0),
+                        maxLines = 1
+                    )
+                    Text(
+                        sub,
+                        fontSize = 9.sp,
+                        color = if (active) accentSoft else Color(0xDB94A3B8),
+                        maxLines = 1
+                    )
                 }
             }
+        }
+    }
+
+    if (landscape) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color(0x7504060A))
+                .border(1.dp, Color(0x16FFFFFF), RoundedCornerShape(11.dp))
+                .padding(horizontal = 9.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Column(modifier = Modifier.width(136.dp)) {
+                Text("Driver Output", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xDBE2E8F0), maxLines = 1)
+                Spacer(Modifier.height(1.dp))
+                Text(
+                    caption,
+                    fontSize = 9.5.sp,
+                    color = Color(0xE094A3B8),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            renderSegs(Modifier.weight(1f))
+        }
+    } else {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(11.dp))
+                .background(Color(0x7504060A))
+                .border(1.dp, Color(0x16FFFFFF), RoundedCornerShape(11.dp))
+                .padding(horizontal = 9.dp, vertical = 7.dp)
+        ) {
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Driver Output", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = Color(0xDBE2E8F0))
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    caption,
+                    fontSize = 9.5.sp,
+                    color = Color(0xE094A3B8),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            renderSegs(Modifier.fillMaxWidth())
         }
     }
 }
@@ -1516,8 +1878,11 @@ private fun PeqResponseGraphCard(
     cfg: PeqConfig,
     selectedBandIdx: Int,
     spectrumBuf: FloatArray,
+    spectrumPeakBuf: FloatArray,
     spectrumTick: Int,
     accent: Color,
+    accentSoft: Color,
+    canvasHeight: Dp = 138.dp,
     onSelectBand: (Int) -> Unit,
     onDragBand: (Int, Double, Double) -> Unit
 ) {
@@ -1525,62 +1890,81 @@ private fun PeqResponseGraphCard(
     val maxFreq = 20000.0
     val minLog = log10(minFreq)
     val maxLog = log10(maxFreq)
-    val dbSpan = 15.0 // shows -15..+15 dB, labels at +12,+6,0,-6,-12
+    val dbMax = 18.0
 
     val curCfg by rememberUpdatedState(cfg)
     val curOnSelect by rememberUpdatedState(onSelectBand)
     val curOnDrag by rememberUpdatedState(onDragBand)
 
     var draggingIdx by remember { mutableIntStateOf(-1) }
-    var canvasW by remember { mutableIntStateOf(1) }
-    var canvasH by remember { mutableIntStateOf(1) }
-
     val biquads = remember(cfg.bands) { cfg.bands.mapNotNull { buildBiquad(it) } }
-    val activeFreqTicks = listOf(30.0 to "30", 60.0 to "60", 125.0 to "125", 250.0 to "250", 500.0 to "500", 1000.0 to "1k", 2000.0 to "2k", 5000.0 to "5k", 10000.0 to "10k")
+    val freqTicks = listOf(30.0 to "30", 60.0 to "60", 125.0 to "125", 250.0 to "250", 500.0 to "500", 1000.0 to "1k", 2000.0 to "2k", 5000.0 to "5k", 10000.0 to "10k")
+    val dbTicks = listOf(12, 6, 0, -6, -12)
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(15.dp))
-            .background(Color(0xC20B0E16))
-            .border(1.dp, Color(0x1EFFFFFF), RoundedCornerShape(15.dp))
-            .padding(start = 26.dp, end = 10.dp, top = 12.dp, bottom = 22.dp)
+            .height(canvasHeight)
+            .clip(RoundedCornerShape(11.dp))
+            .background(Color(0xFF06080D))
+            .border(1.dp, accent.copy(alpha = 0.20f), RoundedCornerShape(11.dp))
     ) {
-        // Y axis dB labels
-        Column(
+        val padL = 29.dp
+        val padR = 9.dp
+        val padT = 9.dp
+        val padB = 18.dp
+
+        // Sumbu Y (selaras persis dgn garis dB)
+        Layout(
+            content = {
+                dbTicks.forEach { d ->
+                    Text(
+                        if (d > 0) "+$d" else "$d",
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (d == 0) Color(0xE0F1F5F9) else Color(0x9ECBD5E1),
+                        maxLines = 1
+                    )
+                }
+            },
             modifier = Modifier
-                .height(148.dp)
                 .align(Alignment.TopStart)
-                .padding(top = 0.dp)
-                .width(24.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.End
-        ) {
-            listOf("+12", "+6", "0", "-6", "-12").forEach { lbl ->
-                Text(lbl, fontSize = 9.sp, color = TidoColors.TextDim)
+                .padding(top = padT, bottom = padB)
+                .width(padL - 5.dp)
+                .fillMaxHeight()
+        ) { measurables, constraints ->
+            val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+            val h = constraints.maxHeight.toFloat()
+            val innerH = (h / 2f - 4.dp.toPx()).coerceAtLeast(1f)
+            layout(constraints.maxWidth, constraints.maxHeight) {
+                placeables.forEachIndexed { idx, p ->
+                    val d = dbTicks[idx].toDouble()
+                    val y = (h / 2f - (d / dbMax).toFloat() * innerH)
+                    p.placeRelative(
+                        x = (constraints.maxWidth - p.width).coerceAtLeast(0),
+                        y = (y - p.height / 2f).roundToInt().coerceIn(0, (constraints.maxHeight - p.height).coerceAtLeast(0))
+                    )
+                }
             }
         }
 
-        // Actual interactive graph area (offset right of labels)
+        // Area plot interaktif + spektrum + kurva
         Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(148.dp)
-                .padding(start = 4.dp)
-                .onSizeChanged {
-                    canvasW = it.width.coerceAtLeast(1)
-                    canvasH = it.height.coerceAtLeast(1)
-                }
+                .fillMaxSize()
+                .padding(start = padL, end = padR, top = padT, bottom = padB)
                 .pointerInput(Unit) {
                     detectDragGestures(
                         onDragStart = { pos ->
                             val w = size.width.toFloat().coerceAtLeast(1f)
                             val h = size.height.toFloat().coerceAtLeast(1f)
+                            val innerH = (h / 2f - 4.dp.toPx()).coerceAtLeast(1f)
                             var best = -1
-                            var bestDist = 48f
+                            var bestDist = 52f
                             curCfg.bands.forEachIndexed { idx, b ->
                                 val nx = (((log10(b.freq.coerceIn(minFreq, maxFreq)) - minLog) / (maxLog - minLog)) * w).toFloat()
-                                val ny = ((0.5 - b.gain.coerceIn(-dbSpan, dbSpan) / (2.0 * dbSpan)) * h).toFloat()
+                                val g = if (b.type == "HP" || b.type == "LP") 0.0 else b.gain.coerceIn(-dbMax, dbMax)
+                                val ny = h / 2f - (g / dbMax).toFloat() * innerH
                                 val d = hypot(pos.x - nx, pos.y - ny)
                                 if (d < bestDist) {
                                     bestDist = d
@@ -1597,10 +1981,10 @@ private fun PeqResponseGraphCard(
                                 change.consume()
                                 val w = size.width.toFloat().coerceAtLeast(1f)
                                 val h = size.height.toFloat().coerceAtLeast(1f)
+                                val innerH = (h / 2f - 4.dp.toPx()).coerceAtLeast(1f)
                                 val fracX = (change.position.x / w).coerceIn(0f, 1f)
-                                val fracY = (change.position.y / h).coerceIn(0f, 1f)
                                 val freq = 10.0.pow(minLog + (maxLog - minLog) * fracX)
-                                val gain = ((0.5 - fracY) * 2.0 * dbSpan).coerceIn(-24.0, 24.0)
+                                val gain = (((h / 2f - change.position.y) / innerH) * dbMax).coerceIn(-24.0, 24.0)
                                 curOnDrag(draggingIdx, freq, gain)
                             }
                         }
@@ -1610,107 +1994,123 @@ private fun PeqResponseGraphCard(
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val w = size.width
                 val h = size.height
-                val midY = h / 2f
+                val innerH = (h / 2f - 4.dp.toPx()).coerceAtLeast(1f)
+                val yOf: (Double) -> Float = { d -> h / 2f - (d.coerceIn(-dbMax, dbMax) / dbMax).toFloat() * innerH }
+                val xOf: (Double) -> Float = { f -> (((log10(f.coerceIn(minFreq, maxFreq)) - minLog) / (maxLog - minLog)) * w).toFloat() }
+                val y0 = yOf(0.0)
 
-                // Reference horizontal dB lines
-                for (db in listOf(12.0, 6.0, 0.0, -6.0, -12.0)) {
-                    val y = ((0.5 - db / (2.0 * dbSpan)) * h).toFloat()
+                // Garis frekuensi vertikal
+                for ((hz, _) in freqTicks) {
+                    val x = xOf(hz)
+                    drawLine(color = Color(0x0FFFFFFF), start = Offset(x, 0f), end = Offset(x, h), strokeWidth = 1f)
+                }
+                // Garis dB horizontal
+                for (d in dbTicks) {
+                    val y = yOf(d.toDouble())
                     drawLine(
-                        color = if (db == 0.0) Color(0x40FFFFFF) else Color(0x16FFFFFF),
+                        color = if (d == 0) Color(0x38FFFFFF) else Color(0x0FFFFFFF),
                         start = Offset(0f, y),
                         end = Offset(w, y),
-                        strokeWidth = if (db == 0.0) 1.2f else 0.8f,
-                        pathEffect = if (db == 0.0) PathEffect.dashPathEffect(floatArrayOf(6f, 6f)) else null
+                        strokeWidth = 1f
                     )
                 }
 
-                // Vertical frequency ticks
-                for ((hz, _) in activeFreqTicks) {
-                    val x = (((log10(hz) - minLog) / (maxLog - minLog)) * w).toFloat()
-                    drawLine(
-                        color = Color(0x12FFFFFF),
-                        start = Offset(x, 0f),
-                        end = Offset(x, h),
-                        strokeWidth = 0.8f
-                    )
-                }
+                // Spektrum live di belakang kurva (match _drawTidoSpectrumBars isEqBg=true)
+                clipRect(left = 0f, top = 0f, right = w, bottom = h) {
+                    if (spectrumTick >= 0) {
+                        val bands = spectrumBuf.size
+                        val eqGap = 2.dp.toPx()
+                        val eqBw = ((w - eqGap * (bands - 1)) / bands).coerceAtLeast(2f)
+                        val eqBaseY = (h - 10.dp.toPx()).coerceAtLeast(10f)
+                        val eqUsableH = (h - 12.dp.toPx()).coerceAtLeast(10f)
+                        val capH = 1.8.dp.toPx()
+                        val barGrad = Brush.verticalGradient(
+                            colors = listOf(accentSoft.copy(alpha = 0.40f), accent.copy(alpha = 0.40f)),
+                            startY = (eqBaseY - eqUsableH).coerceAtLeast(0f),
+                            endY = eqBaseY
+                        )
+                        for (i in 0 until bands) {
+                            val ev = spectrumBuf[i].coerceIn(0f, 1f)
+                            val ebh = ev * eqUsableH
+                            val ex = i * (eqBw + eqGap)
+                            if (ebh > 0.6f) {
+                                drawRoundRect(
+                                    brush = barGrad,
+                                    topLeft = Offset(ex, eqBaseY - ebh),
+                                    size = Size(eqBw, ebh),
+                                    cornerRadius = CornerRadius(1.8.dp.toPx(), 1.8.dp.toPx())
+                                )
+                            }
+                            val epv = spectrumPeakBuf[i].coerceIn(0f, 1f)
+                            if (epv > 0.03f) {
+                                val py = (eqBaseY - epv * eqUsableH - capH).coerceAtLeast(0f)
+                                drawRect(
+                                    color = Color(0xA6FFFFFF),
+                                    topLeft = Offset(ex, py),
+                                    size = Size(eqBw, capH)
+                                )
+                            }
+                        }
+                    }
 
-                // Live spectrum bars behind curve (read spectrumTick to invalidate)
-                if (spectrumTick >= 0) {
-                    val bars = spectrumBuf.size
-                    val gap = 3f
-                    val bw = ((w - gap * (bars - 1)) / bars).coerceAtLeast(2f)
-                    for (i in 0 until bars) {
-                        val mag = spectrumBuf[i].coerceIn(0f, 1f)
-                        if (mag > 0.01f) {
-                            val bh = (mag * h * 0.88f).coerceAtLeast(2f)
-                            drawRoundRect(
-                                brush = Brush.verticalGradient(
-                                    colors = listOf(accent.copy(alpha = 0.40f), accent.copy(alpha = 0.06f)),
-                                    startY = h - bh,
-                                    endY = h
-                                ),
-                                topLeft = Offset(i * (bw + gap), h - bh),
-                                size = Size(bw, bh),
-                                cornerRadius = CornerRadius(2f, 2f)
+                    // Kurva respons biquad (160 titik log)
+                    val steps = 160
+                    val curvePath = Path()
+                    val fillPath = Path()
+                    for (i in 0..steps) {
+                        val frac = i / steps.toFloat()
+                        val f = minFreq * (maxFreq / minFreq).pow(frac.toDouble())
+                        val x = xOf(f)
+                        val y = yOf(responseDbAt(f, biquads, cfg.preampDb))
+                        if (i == 0) {
+                            curvePath.moveTo(x, y)
+                            fillPath.moveTo(x, y0)
+                            fillPath.lineTo(x, y)
+                        } else {
+                            curvePath.lineTo(x, y)
+                            fillPath.lineTo(x, y)
+                        }
+                    }
+                    fillPath.lineTo(w, y0)
+                    fillPath.close()
+
+                    drawPath(
+                        path = fillPath,
+                        color = if (cfg.enabled) accent.copy(alpha = 0.16f) else Color(0x1494A3B8)
+                    )
+                    drawPath(
+                        path = curvePath,
+                        color = if (cfg.enabled) accent else Color(0xB394A3B8),
+                        style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                    )
+
+                    // Titik kontrol band halus agar tetap bisa di-drag langsung
+                    cfg.bands.forEachIndexed { idx, b ->
+                        val bx = xOf(b.freq)
+                        val g = if (b.type == "HP" || b.type == "LP") 0.0 else b.gain
+                        val by = yOf(g).coerceIn(4.dp.toPx(), h - 4.dp.toPx())
+                        val isDrag = idx == draggingIdx
+                        val isSel = idx == selectedBandIdx
+                        if (isDrag) {
+                            drawCircle(accent.copy(alpha = 0.36f), radius = 10.dp.toPx(), center = Offset(bx, by))
+                            drawCircle(Color.White, radius = 4.6.dp.toPx(), center = Offset(bx, by))
+                        } else if (isSel && b.on) {
+                            drawCircle(accent.copy(alpha = 0.28f), radius = 7.dp.toPx(), center = Offset(bx, by))
+                            drawCircle(accentSoft.copy(alpha = 0.90f), radius = 3.2.dp.toPx(), center = Offset(bx, by))
+                        } else {
+                            drawCircle(
+                                color = if (b.on) accentSoft.copy(alpha = 0.38f) else Color(0x3894A3B8),
+                                radius = 2.3.dp.toPx(),
+                                center = Offset(bx, by)
                             )
                         }
                     }
-                }
-
-                // Response curve
-                val steps = 110
-                val curvePath = Path()
-                val fillPath = Path()
-                for (i in 0..steps) {
-                    val frac = i / steps.toFloat()
-                    val f = 10.0.pow(minLog + (maxLog - minLog) * frac)
-                    val db = if (cfg.enabled) responseDbAt(f, biquads, cfg.preampDb) else 0.0
-                    val x = frac * w
-                    val y = (((0.5 - db / (2.0 * dbSpan)) * h).toFloat()).coerceIn(2f, h - 2f)
-                    if (i == 0) {
-                        curvePath.moveTo(x, y)
-                        fillPath.moveTo(x, midY)
-                        fillPath.lineTo(x, y)
-                    } else {
-                        curvePath.lineTo(x, y)
-                        fillPath.lineTo(x, y)
-                    }
-                }
-                fillPath.lineTo(w, midY)
-                fillPath.close()
-
-                drawPath(
-                    path = fillPath,
-                    brush = Brush.verticalGradient(
-                        listOf(accent.copy(alpha = if (cfg.enabled) 0.24f else 0.06f), Color.Transparent)
-                    )
-                )
-                drawPath(
-                    path = curvePath,
-                    color = if (cfg.enabled) accent else Color(0x66FFFFFF),
-                    style = Stroke(width = 2.6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                )
-
-                // Band control dots
-                cfg.bands.forEachIndexed { idx, b ->
-                    val x = (((log10(b.freq.coerceIn(minFreq, maxFreq)) - minLog) / (maxLog - minLog)) * w).toFloat()
-                    val y = (((0.5 - b.gain.coerceIn(-dbSpan, dbSpan) / (2.0 * dbSpan)) * h).toFloat()).coerceIn(5f, h - 5f)
-                    val isSel = idx == selectedBandIdx
-                    val dotColor = when {
-                        !b.on -> Color(0x55FFFFFF)
-                        isSel -> Color.White
-                        else -> accent
-                    }
-                    if (isSel) {
-                        drawCircle(accent.copy(alpha = 0.35f), radius = 11f, center = Offset(x, y))
-                    }
-                    drawCircle(dotColor, radius = if (isSel) 5.5f else 4f, center = Offset(x, y))
                 }
             }
 
             if (draggingIdx in cfg.bands.indices) {
                 val b = cfg.bands[draggingIdx]
+                val gLbl = if (b.type == "HP" || b.type == "LP") b.type else "${formatDb(b.gain)} dB"
                 Box(
                     modifier = Modifier
                         .align(Alignment.TopEnd)
@@ -1720,7 +2120,7 @@ private fun PeqResponseGraphCard(
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 ) {
                     Text(
-                        "#${draggingIdx + 1} ${b.type} • ${formatFreqShort(b.freq)} Hz • ${formatDb(b.gain)} dB",
+                        "#${draggingIdx + 1} ${b.type} • ${formatFreqShort(b.freq)} Hz • $gLbl",
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         color = Color.White
@@ -1729,16 +2129,36 @@ private fun PeqResponseGraphCard(
             }
         }
 
-        // X axis frequency labels aligned below canvas
-        Row(
+        // Sumbu X (logaritmik tepat di bawah garis grid)
+        Layout(
+            content = {
+                freqTicks.forEach { (_, lbl) ->
+                    Text(
+                        lbl,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = Color(0xADCBD5E1),
+                        maxLines = 1
+                    )
+                }
+            },
             modifier = Modifier
+                .align(Alignment.BottomStart)
                 .fillMaxWidth()
-                .align(Alignment.BottomCenter)
-                .padding(start = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            for ((_, lbl) in activeFreqTicks) {
-                Text(lbl, fontSize = 9.sp, color = TidoColors.TextDim)
+                .padding(start = padL, end = padR, bottom = 3.dp)
+        ) { measurables, constraints ->
+            val placeables = measurables.map { it.measure(constraints.copy(minWidth = 0, minHeight = 0)) }
+            val h = placeables.maxOfOrNull { it.height } ?: 0
+            val w = constraints.maxWidth.toFloat()
+            layout(constraints.maxWidth, h) {
+                placeables.forEachIndexed { idx, p ->
+                    val hz = freqTicks[idx].first
+                    val fx = ((log10(hz) - minLog) / (maxLog - minLog)).toFloat() * w
+                    p.placeRelative(
+                        x = (fx - p.width / 2f).roundToInt().coerceIn(0, (constraints.maxWidth - p.width).coerceAtLeast(0)),
+                        y = (h - p.height) / 2
+                    )
+                }
             }
         }
     }
@@ -1751,12 +2171,14 @@ private fun PeqBandCard(
     selected: Boolean,
     canRemove: Boolean,
     accent: Color,
+    accentSoft: Color,
+    cardWidth: Dp = 124.dp,
+    cardHeight: Dp = 232.dp,
+    compact: Boolean = false,
     onSelect: () -> Unit,
     onToggleOn: () -> Unit,
     onChangeType: (String) -> Unit,
     onChangeGain: (Double) -> Unit,
-    onChangeFreq: (Double) -> Unit,
-    onChangeQ: (Double) -> Unit,
     onEditGain: () -> Unit,
     onEditFreq: () -> Unit,
     onEditQ: () -> Unit,
@@ -1764,71 +2186,98 @@ private fun PeqBandCard(
 ) {
     var typeMenuOpen by remember { mutableStateOf(false) }
     val isPassFilter = band.type == "HP" || band.type == "LP"
+    val corner = if (compact) 12.dp else 13.dp
+    val borderCol = when {
+        selected && band.on -> accent.copy(alpha = 0.68f)
+        band.on -> accent.copy(alpha = 0.24f)
+        else -> Color(0x18FFFFFF)
+    }
 
     Column(
         modifier = Modifier
-            .width(122.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(Color(0xC211151E))
-            .border(
-                width = if (selected) 1.3.dp else 0.9.dp,
-                color = if (selected) accent.copy(alpha = 0.85f) else Color(0x20FFFFFF),
-                shape = RoundedCornerShape(14.dp)
+            .size(width = cardWidth, height = cardHeight)
+            .alpha(if (band.on) 1f else 0.50f)
+            .clip(RoundedCornerShape(corner))
+            .background(Color(0xFF0E131D))
+            .background(
+                Brush.verticalGradient(
+                    0.00f to accent.copy(alpha = if (band.on) 0.11f else 0.04f),
+                    0.45f to Color(0x0BFFFFFF),
+                    1.00f to Color(0x08FFFFFF)
+                )
             )
+            .border(width = if (selected && band.on) 1.2.dp else 1.dp, color = borderCol, shape = RoundedCornerShape(corner))
             .clickable(onClick = onSelect)
-            .padding(9.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .padding(
+                horizontal = if (compact) 7.dp else 8.dp,
+                vertical = if (compact) 6.dp else 7.dp
+            ),
+        verticalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 6.dp)
     ) {
-        // Card header: checkbox + #index + delete
+        // Header kartu: checkbox + #N + tombol hapus kotak
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 4.dp else 5.dp)
         ) {
             Box(
                 modifier = Modifier
                     .size(16.dp)
                     .clip(RoundedCornerShape(4.dp))
-                    .background(if (band.on) Color.White else Color.Transparent)
-                    .border(1.3.dp, if (band.on) Color.White else TidoColors.TextMuted, RoundedCornerShape(4.dp))
+                    .background(if (band.on) accent else Color.Transparent)
+                    .border(1.3.dp, if (band.on) accent else Color(0x8094A3B8), RoundedCornerShape(4.dp))
                     .clickable(onClick = onToggleOn),
                 contentAlignment = Alignment.Center
             ) {
                 if (band.on) {
-                    Icon(TidoIcons.Check, null, tint = TidoColors.BgDeep, modifier = Modifier.size(11.dp))
+                    Icon(TidoIcons.Check, null, tint = Color(0xFF06080D), modifier = Modifier.size(11.dp))
                 }
             }
-            Spacer(Modifier.width(7.dp))
             Text(
                 "#${index + 1}",
-                fontSize = 12.sp,
+                fontSize = 10.5.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color.White,
-                modifier = Modifier.weight(1f)
+                color = Color(0xC7CBD5E1),
+                modifier = Modifier.weight(1f),
+                maxLines = 1
             )
             if (canRemove) {
-                Icon(
-                    TidoIcons.Close,
-                    "Hapus band",
-                    tint = TidoColors.TextDim,
-                    modifier = Modifier.size(14.dp).clickable(onClick = onRemove)
-                )
+                Box(
+                    modifier = Modifier
+                        .size(if (compact) 20.dp else 22.dp)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(Color(0x0DFFFFFF))
+                        .border(1.dp, Color(0x1AFFFFFF), RoundedCornerShape(7.dp))
+                        .clickable(onClick = onRemove),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(TidoIcons.Close, "Hapus band", tint = Color(0xB8E2E8F0), modifier = Modifier.size(11.dp))
+                }
             }
         }
 
-        // Filter type dropdown selector
-        Box {
+        // Dropdown tipe filter
+        Box(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .height(if (compact) 24.dp else 26.dp)
                     .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x55080B14))
-                    .border(0.8.dp, Color(0x24FFFFFF), RoundedCornerShape(8.dp))
+                    .background(Color(0x9904060A))
+                    .border(1.dp, Color(0x24FFFFFF), RoundedCornerShape(8.dp))
                     .clickable { typeMenuOpen = true }
-                    .padding(horizontal = 9.dp, vertical = 6.dp),
+                    .padding(horizontal = if (compact) 7.dp else 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(band.type, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color.White, modifier = Modifier.weight(1f))
-                Icon(TidoIcons.ChevronDown, null, tint = TidoColors.TextMuted, modifier = Modifier.size(14.dp))
+                Text(
+                    band.type,
+                    fontSize = if (compact) 10.5.sp else 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFFF1F5F9),
+                    modifier = Modifier.weight(1f),
+                    maxLines = 1
+                )
+                Icon(TidoIcons.ChevronDown, null, tint = Color(0xA6F1F5F9), modifier = Modifier.size(13.dp))
             }
             DropdownMenu(
                 expanded = typeMenuOpen,
@@ -1853,96 +2302,317 @@ private fun PeqBandCard(
             }
         }
 
-        // GAIN vertical slider + value box
-        BandParamRow(
-            label = "GAIN",
-            valueText = "${formatDb(band.gain)} dB",
-            fraction = ((band.gain + 24.0) / 48.0).toFloat().coerceIn(0f, 1f),
-            bipolar = true,
-            enabled = !isPassFilter,
-            accent = accent,
-            onFractionChange = { f -> onChangeGain(f * 48.0 - 24.0) },
-            onValueClick = onEditGain
-        )
-
-        // FREQ (HZ) log vertical slider + value box
-        val minFLog = log10(10.0)
-        val maxFLog = log10(24000.0)
-        val fFrac = ((log10(band.freq.coerceIn(10.0, 24000.0)) - minFLog) / (maxFLog - minFLog)).toFloat().coerceIn(0f, 1f)
-        BandParamRow(
-            label = "FREQ (HZ)",
-            valueText = formatFreqInput(band.freq),
-            fraction = fFrac,
-            bipolar = false,
-            enabled = true,
-            accent = accent,
-            onFractionChange = { f -> onChangeFreq(10.0.pow(minFLog + (maxFLog - minFLog) * f)) },
-            onValueClick = onEditFreq
-        )
-
-        // Q log vertical slider + value box
-        val minQLog = log10(0.1)
-        val maxQLog = log10(16.0)
-        val qFrac = ((log10(band.q.coerceIn(0.1, 16.0)) - minQLog) / (maxQLog - minQLog)).toFloat().coerceIn(0f, 1f)
-        BandParamRow(
-            label = "Q",
-            valueText = String.format(Locale.US, "%.2f", band.q),
-            fraction = qFrac,
-            bipolar = false,
-            enabled = true,
-            accent = accent,
-            onFractionChange = { f -> onChangeQ(10.0.pow(minQLog + (maxQLog - minQLog) * f)) },
-            onValueClick = onEditQ
-        )
+        // Body: 1 fader vertikal GAIN di kiri + kolom GAIN / FREQ (HZ) / Q di kanan
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            PeqVerticalGainFader(
+                gainDb = band.gain,
+                enabled = !isPassFilter,
+                accent = accent,
+                compact = compact,
+                onGainChange = onChangeGain,
+                modifier = Modifier
+                    .width(if (compact) 32.dp else 34.dp)
+                    .fillMaxHeight()
+            )
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                verticalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = !isPassFilter, onClick = onEditGain),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text("GAIN", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xD194A3B8), maxLines = 1)
+                    Text(
+                        if (isPassFilter) "—" else "${formatDb(band.gain)} dB",
+                        fontSize = if (compact) 11.5.sp else 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (isPassFilter) Color(0x9994A3B8) else accentSoft,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("FREQ (HZ)", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xD194A3B8), maxLines = 1)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (compact) 24.dp else 27.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x9E04060A))
+                            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(8.dp))
+                            .clickable(onClick = onEditFreq)
+                            .padding(horizontal = if (compact) 5.dp else 6.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            formatFreqInput(band.freq),
+                            fontSize = if (compact) 11.sp else 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFF1F5F9),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Column(modifier = Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Q", fontSize = 9.sp, fontWeight = FontWeight.Bold, color = Color(0xD194A3B8), maxLines = 1)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(if (compact) 24.dp else 27.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0x9E04060A))
+                            .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(8.dp))
+                            .clickable(onClick = onEditQ)
+                            .padding(horizontal = if (compact) 5.dp else 6.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            String.format(Locale.US, "%.2f", band.q),
+                            fontSize = if (compact) 11.sp else 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFFF1F5F9),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
 @Composable
-private fun BandParamRow(
-    label: String,
-    valueText: String,
-    fraction: Float,
-    bipolar: Boolean,
+@Composable
+private fun PeqSectionBox(
+    content: @Composable () -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(Color(0x14FFFFFF)))
+        Spacer(Modifier.height(10.dp))
+        content()
+    }
+}
+
+@Composable
+private fun PeqPreampRow(
+    preampDb: Double,
+    accent: Color,
+    accentSoft: Color,
+    compact: Boolean,
+    onChange: (Double) -> Unit,
+    onAutoClick: () -> Unit
+) {
+    val minDb = -24f
+    val maxDb = 12f
+    val span = maxDb - minDb
+    val zeroFrac = (0f - minDb) / span
+    val curFrac = ((preampDb.toFloat().coerceIn(minDb, maxDb) - minDb) / span).coerceIn(0f, 1f)
+    var trackW by remember { mutableIntStateOf(1) }
+    val curOnChange by rememberUpdatedState(onChange)
+
+    val applyX: (Float) -> Unit = { x ->
+        val f = (x / trackW.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        val raw = minDb + f * span
+        val rounded = ((raw * 10f).roundToInt() / 10.0).coerceIn(-24.0, 12.0)
+        curOnChange(rounded)
+    }
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
+    ) {
+        Row(modifier = Modifier.widthIn(min = if (compact) 86.dp else 98.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("Preamp: ", fontSize = if (compact) 11.sp else 11.5.sp, color = Color(0xD1E2E8F0), maxLines = 1)
+            Text(
+                "${formatDb(preampDb)} dB",
+                fontSize = if (compact) 11.sp else 11.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = accentSoft,
+                maxLines = 1
+            )
+        }
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(24.dp)
+                .onSizeChanged { trackW = it.width.coerceAtLeast(1) }
+                .pointerInput(Unit) {
+                    detectTapGestures { pos -> applyX(pos.x) }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures { change, _ ->
+                        change.consume()
+                        applyX(change.position.x)
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val h = size.height
+                val w = size.width
+                val padX = 8.dp.toPx()
+                val usableW = (w - padX * 2f).coerceAtLeast(1f)
+                val cy = h / 2f
+                val trackH = 5.dp.toPx()
+                val ty = cy - trackH / 2f
+                val zx = padX + zeroFrac * usableW
+                val tx = padX + curFrac * usableW
+
+                drawRoundRect(
+                    color = Color(0x1FFFFFFF),
+                    topLeft = Offset(padX, ty),
+                    size = Size(usableW, trackH),
+                    cornerRadius = CornerRadius(trackH, trackH)
+                )
+                val left = minOf(zx, tx)
+                val segW = abs(tx - zx)
+                if (segW > 0.5f) {
+                    drawRoundRect(
+                        color = accent,
+                        topLeft = Offset(left, ty),
+                        size = Size(segW, trackH),
+                        cornerRadius = CornerRadius(trackH, trackH)
+                    )
+                }
+                // Tanda 0 dB
+                drawRect(
+                    color = Color(0x73FFFFFF),
+                    topLeft = Offset(zx - 0.75.dp.toPx(), cy - 5.dp.toPx()),
+                    size = Size(1.5.dp.toPx(), 10.dp.toPx())
+                )
+                // Thumb putih + ring aksen
+                drawCircle(color = accent.copy(alpha = 0.24f), radius = 10.dp.toPx(), center = Offset(tx, cy))
+                drawCircle(color = Color(0xFFF8FAFC), radius = 7.dp.toPx(), center = Offset(tx, cy))
+                drawCircle(
+                    color = accent,
+                    radius = 7.dp.toPx(),
+                    center = Offset(tx, cy),
+                    style = Stroke(width = 2.dp.toPx())
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .height(26.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0x0FFFFFFF))
+                .border(1.dp, Color(0x1FFFFFFF), RoundedCornerShape(8.dp))
+                .clickable(onClick = onAutoClick)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Auto", fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFFE2E8F0), maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun PeqVerticalGainFader(
+    gainDb: Double,
     enabled: Boolean,
     accent: Color,
-    onFractionChange: (Float) -> Unit,
-    onValueClick: () -> Unit
+    compact: Boolean,
+    onGainChange: (Double) -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(62.dp)
-            .alpha(if (enabled) 1f else 0.35f),
-        verticalAlignment = Alignment.CenterVertically
+    var boxH by remember { mutableIntStateOf(1) }
+    val curEnabled by rememberUpdatedState(enabled)
+    val curCb by rememberUpdatedState(onGainChange)
+    val padDp = if (compact) 9.dp else 11.dp
+    val density = LocalDensity.current
+    val padPx = with(density) { padDp.toPx() }
+    val t = ((gainDb + 18.0) / 36.0).toFloat().coerceIn(0f, 1f)
+
+    val applyY: (Float) -> Unit = { y ->
+        if (curEnabled) {
+            val usable = (boxH.toFloat() - padPx * 2f).coerceAtLeast(1f)
+            val frac = (1f - ((y - padPx) / usable)).coerceIn(0f, 1f)
+            curCb(frac * 36.0 - 18.0)
+        }
+    }
+
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(if (compact) 9.dp else 10.dp))
+            .background(Color(0x6B04060A))
+            .border(1.dp, Color(0x12FFFFFF), RoundedCornerShape(if (compact) 9.dp else 10.dp))
+            .onSizeChanged { boxH = it.height.coerceAtLeast(1) }
+            .pointerInput(Unit) {
+                detectTapGestures { pos -> applyY(pos.y) }
+            }
+            .pointerInput(Unit) {
+                detectVerticalDragGestures { change, _ ->
+                    if (curEnabled) {
+                        change.consume()
+                        applyY(change.position.y)
+                    }
+                }
+            },
+        contentAlignment = Alignment.Center
     ) {
-        VerticalCapsuleSlider(
-            fraction = fraction,
-            bipolar = bipolar,
-            enabled = enabled,
-            accent = accent,
-            onFractionChange = onFractionChange,
-            modifier = Modifier.width(24.dp).fillMaxHeight()
-        )
-        Spacer(Modifier.width(6.dp))
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.Center) {
-            Text(label, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = TidoColors.TextDim, maxLines = 1)
-            Spacer(Modifier.height(4.dp))
-            Box(
+        if (!enabled) {
+            Text(
+                "NO GAIN",
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xB894A3B8),
+                maxLines = 1,
+                softWrap = false,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0x66080B14))
-                    .border(0.8.dp, Color(0x22FFFFFF), RoundedCornerShape(8.dp))
-                    .clickable(enabled = enabled, onClick = onValueClick)
-                    .padding(horizontal = 6.dp, vertical = 6.dp)
-            ) {
-                Text(
-                    valueText,
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.ExtraBold,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    .wrapContentWidth(unbounded = true)
+                    .rotate(-90f)
+            )
+        } else {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val cx = size.width / 2f
+                val pad = padDp.toPx()
+                val usableH = (size.height - pad * 2f).coerceAtLeast(1f)
+                val railW = 5.dp.toPx()
+                val midY = pad + usableH * 0.5f
+                val thumbY = pad + (1f - t) * usableH
+
+                // Rail latar
+                drawRoundRect(
+                    color = Color(0x24FFFFFF),
+                    topLeft = Offset(cx - railW / 2f, pad),
+                    size = Size(railW, usableH),
+                    cornerRadius = CornerRadius(railW, railW)
+                )
+                // Garis tengah 0 dB
+                drawRoundRect(
+                    color = Color(0x73FFFFFF),
+                    topLeft = Offset(cx - 7.dp.toPx(), midY - 0.75.dp.toPx()),
+                    size = Size(14.dp.toPx(), 1.5.dp.toPx()),
+                    cornerRadius = CornerRadius(1.dp.toPx(), 1.dp.toPx())
+                )
+                // Fill aktif dari 0 dB ke thumb
+                val topY = minOf(midY, thumbY)
+                val fillH = abs(midY - thumbY)
+                if (fillH > 0.5f) {
+                    drawRoundRect(
+                        color = accent,
+                        topLeft = Offset(cx - railW / 2f, topY),
+                        size = Size(railW, fillH),
+                        cornerRadius = CornerRadius(railW, railW)
+                    )
+                }
+                // Thumb bulat putih + ring aksen
+                drawCircle(color = accent.copy(alpha = 0.26f), radius = 10.dp.toPx(), center = Offset(cx, thumbY))
+                drawCircle(color = Color(0xFFF8FAFC), radius = 8.dp.toPx(), center = Offset(cx, thumbY))
+                drawCircle(
+                    color = accent,
+                    radius = 8.dp.toPx(),
+                    center = Offset(cx, thumbY),
+                    style = Stroke(width = 2.dp.toPx())
                 )
             }
         }
@@ -1950,134 +2620,271 @@ private fun BandParamRow(
 }
 
 @Composable
-private fun VerticalCapsuleSlider(
-    fraction: Float,
-    bipolar: Boolean,
+private fun PeqAddBandCard(
+    width: Dp,
+    height: Dp,
     enabled: Boolean,
     accent: Color,
-    onFractionChange: (Float) -> Unit,
-    modifier: Modifier = Modifier
+    accentSoft: Color,
+    compact: Boolean,
+    onClick: () -> Unit
 ) {
-    var heightPx by remember { mutableIntStateOf(1) }
-    val curCb by rememberUpdatedState(onFractionChange)
-    val curEnabled by rememberUpdatedState(enabled)
-
-    Box(
-        modifier = modifier
-            .onSizeChanged { heightPx = it.height.coerceAtLeast(1) }
-            .pointerInput(Unit) {
-                detectTapGestures { pos ->
-                    if (curEnabled) {
-                        val f = (1f - (pos.y / heightPx.toFloat())).coerceIn(0f, 1f)
-                        curCb(f)
-                    }
-                }
+    val corner = if (compact) 12.dp else 13.dp
+    Column(
+        modifier = Modifier
+            .size(width = width, height = height)
+            .alpha(if (enabled) 1f else 0.42f)
+            .clip(RoundedCornerShape(corner))
+            .background(Color(0x06FFFFFF))
+            .drawBehind {
+                val r = corner.toPx()
+                drawRoundRect(
+                    color = accent.copy(alpha = 0.35f),
+                    cornerRadius = CornerRadius(r, r),
+                    style = Stroke(
+                        width = 1.5.dp.toPx(),
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                    )
+                )
             }
-            .pointerInput(Unit) {
-                detectVerticalDragGestures { change, _ ->
-                    if (curEnabled) {
-                        change.consume()
-                        val f = (1f - (change.position.y / heightPx.toFloat())).coerceIn(0f, 1f)
-                        curCb(f)
-                    }
-                }
-            }
+            .clickable(onClick = onClick)
+            .padding(8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val cx = size.width / 2f
-            val pad = 7f
-            val usableH = (size.height - pad * 2f).coerceAtLeast(1f)
-            val thumbY = pad + (1f - fraction.coerceIn(0f, 1f)) * usableH
-
-            // Track background
-            drawRoundRect(
-                color = Color(0x3805070C),
-                topLeft = Offset(cx - 5f, pad - 2f),
-                size = Size(10f, usableH + 4f),
-                cornerRadius = CornerRadius(5f, 5f)
-            )
-            drawRoundRect(
-                color = Color(0x22FFFFFF),
-                topLeft = Offset(cx - 5f, pad - 2f),
-                size = Size(10f, usableH + 4f),
-                cornerRadius = CornerRadius(5f, 5f),
-                style = Stroke(width = 1f)
-            )
-
-            // Active fill
-            val baseY = if (bipolar) pad + usableH * 0.5f else pad + usableH
-            val topY = minOf(baseY, thumbY)
-            val fillH = abs(baseY - thumbY).coerceAtLeast(1f)
-            drawRoundRect(
-                color = accent.copy(alpha = 0.85f),
-                topLeft = Offset(cx - 3.5f, topY),
-                size = Size(7f, fillH),
-                cornerRadius = CornerRadius(3.5f, 3.5f)
-            )
-
-            // Thumb
-            drawCircle(color = Color.White, radius = 6.5f, center = Offset(cx, thumbY))
+        Box(
+            modifier = Modifier
+                .size(30.dp)
+                .clip(CircleShape)
+                .background(accent.copy(alpha = 0.20f))
+                .border(1.dp, accent.copy(alpha = 0.50f), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("+", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = accentSoft)
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            if (enabled) "Tambah\nBand" else "Maks\n24 Band",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = accentSoft,
+            textAlign = TextAlign.Center,
+            lineHeight = 13.5.sp
+        )
     }
 }
 
 @Composable
-private fun PeqBandScrollSlider(
+@Composable
+private fun PeqMiniMapNavigator(
     listState: androidx.compose.foundation.lazy.LazyListState,
-    itemCount: Int,
-    accent: Color
+    cfg: PeqConfig,
+    sampleRate: Double,
+    cardWidth: Dp,
+    addCardWidth: Dp,
+    cardGap: Dp,
+    accent: Color,
+    compact: Boolean
 ) {
     val scope = rememberCoroutineScope()
-    val layoutInfo = listState.layoutInfo
-    val totalItems = itemCount.coerceAtLeast(1)
-    val visibleCount = layoutInfo.visibleItemsInfo.size.coerceAtLeast(1)
-    val maxIndex = (totalItems - visibleCount).coerceAtLeast(0)
+    val density = LocalDensity.current
+    val navH = if (compact) 32.dp else 38.dp
+    val stepW = if (compact) 26.dp else 28.dp
+    val cardWPx = with(density) { cardWidth.toPx() }
+    val addWPx = with(density) { addCardWidth.toPx() }
+    val gapPx = with(density) { cardGap.toPx() }
+    val unitPx = (cardWPx + gapPx).coerceAtLeast(1f)
 
-    val currentFraction = if (maxIndex <= 0) {
-        0f
-    } else {
-        val firstIdx = listState.firstVisibleItemIndex.toFloat()
-        val firstItemSize = layoutInfo.visibleItemsInfo.firstOrNull()?.size?.toFloat()?.coerceAtLeast(1f) ?: 1f
-        val offsetFrac = (listState.firstVisibleItemScrollOffset / firstItemSize).coerceIn(0f, 1f)
-        ((firstIdx + offsetFrac) / maxIndex.toFloat()).coerceIn(0f, 1f)
+    val info = listState.layoutInfo
+    val n = cfg.bands.size
+    val totalContentPx = (n * (cardWPx + gapPx) + addWPx + info.beforeContentPadding + info.afterContentPadding).coerceAtLeast(1f)
+    val viewportPx = (info.viewportEndOffset - info.viewportStartOffset).toFloat().coerceAtLeast(1f)
+    val maxScrollPx = (totalContentPx - viewportPx).coerceAtLeast(0f)
+    val curScrollPx = (listState.firstVisibleItemIndex * unitPx + listState.firstVisibleItemScrollOffset).coerceIn(0f, maxScrollPx)
+    val visibleFrac = (viewportPx / totalContentPx).coerceIn(0.14f, 1f)
+    val scrollFrac = if (maxScrollPx <= 1f) 0f else (curScrollPx / maxScrollPx).coerceIn(0f, 1f)
+    val isFull = maxScrollPx <= 1f
+
+    val canPrev = !isFull && curScrollPx > 2f
+    val canNext = !isFull && curScrollPx < maxScrollPx - 2f
+
+    var trackWPx by remember { mutableIntStateOf(1) }
+    var scrubbing by remember { mutableStateOf(false) }
+    var dragOff by remember { mutableFloatStateOf(0f) }
+
+    val thumbWPx = (trackWPx * visibleFrac).coerceIn(with(density) { 40.dp.toPx() }, trackWPx.toFloat().coerceAtLeast(1f))
+    val maxTx = (trackWPx - thumbWPx).coerceAtLeast(0f)
+    val thumbTx = if (isFull) 0f else scrollFrac * maxTx
+
+    val curMaxScroll by rememberUpdatedState(maxScrollPx)
+    val curMaxTx by rememberUpdatedState(maxTx)
+    val curThumbW by rememberUpdatedState(thumbWPx)
+    val curThumbTx by rememberUpdatedState(thumbTx)
+    val curUnitPx by rememberUpdatedState(unitPx)
+    val curMaxIdx by rememberUpdatedState(n)
+
+    val biquads = remember(cfg.bands, sampleRate) { cfg.bands.mapNotNull { buildBiquad(it, sampleRate) } }
+
+    val scrollToPx: (Float, Boolean) -> Unit = { targetPx, animate ->
+        val clamped = targetPx.coerceIn(0f, curMaxScroll)
+        val tIdx = (clamped / curUnitPx).toInt().coerceIn(0, curMaxIdx)
+        val tOff = (clamped - tIdx * curUnitPx).roundToInt().coerceAtLeast(0)
+        scope.launch {
+            if (animate) listState.animateScrollToItem(tIdx, tOff) else listState.scrollToItem(tIdx, tOff)
+        }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(Color(0xA611151E))
-            .border(0.8.dp, Color(0x1EFFFFFF), RoundedCornerShape(12.dp))
-            .padding(horizontal = 10.dp, vertical = 2.dp),
-        contentAlignment = Alignment.Center
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 5.dp else 6.dp)
     ) {
-        Slider(
-            value = currentFraction,
-            onValueChange = { frac ->
-                if (maxIndex > 0) {
-                    val targetFloat = (frac.coerceIn(0f, 1f) * maxIndex.toFloat())
-                    val targetIdx = targetFloat.toInt().coerceIn(0, maxIndex)
-                    val firstItemSize = layoutInfo.visibleItemsInfo.firstOrNull()?.size ?: 0
-                    val targetOffset = ((targetFloat - targetIdx) * firstItemSize).toInt().coerceAtLeast(0)
-                    scope.launch {
-                        listState.scrollToItem(targetIdx, targetOffset)
+        Box(
+            modifier = Modifier
+                .size(width = stepW, height = navH)
+                .alpha(if (canPrev) 1f else 0.30f)
+                .clip(RoundedCornerShape(if (compact) 9.dp else 10.dp))
+                .background(Color(0x0EFFFFFF))
+                .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(if (compact) 9.dp else 10.dp))
+                .clickable(enabled = canPrev) {
+                    val step = maxOf(unitPx, viewportPx * 0.65f)
+                    scrollToPx(curScrollPx - step, true)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("‹", fontSize = if (compact) 16.sp else 18.sp, color = Color(0xFFE2E8F0))
+        }
+
+        Box(
+            modifier = Modifier
+                .weight(1f)
+                .height(navH)
+                .clip(RoundedCornerShape(if (compact) 10.dp else 11.dp))
+                .background(Color(0xFF06080D))
+                .border(
+                    1.dp,
+                    if (scrubbing) accent.copy(alpha = 0.58f) else accent.copy(alpha = 0.26f),
+                    RoundedCornerShape(if (compact) 10.dp else 11.dp)
+                )
+                .onSizeChanged { trackWPx = it.width.coerceAtLeast(1) }
+                .pointerInput(Unit) {
+                    detectTapGestures { pos ->
+                        if (curMaxScroll > 1f && curMaxTx > 0f) {
+                            val tx = (pos.x - curThumbW / 2f).coerceIn(0f, curMaxTx)
+                            scrollToPx((tx / curMaxTx) * curMaxScroll, false)
+                        }
                     }
                 }
-            },
-            valueRange = 0f..1f,
-            enabled = maxIndex > 0,
-            colors = SliderDefaults.colors(
-                thumbColor = Color.White,
-                activeTrackColor = accent,
-                inactiveTrackColor = Color(0x30FFFFFF),
-                disabledThumbColor = Color(0x55FFFFFF),
-                disabledActiveTrackColor = Color(0x28FFFFFF),
-                disabledInactiveTrackColor = Color(0x1AFFFFFF)
-            ),
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragStart = { pos ->
+                            if (curMaxScroll > 1f) {
+                                scrubbing = true
+                                dragOff = if (pos.x >= curThumbTx && pos.x <= curThumbTx + curThumbW) {
+                                    pos.x - curThumbTx
+                                } else {
+                                    curThumbW / 2f
+                                }
+                            }
+                        },
+                        onDragEnd = { scrubbing = false },
+                        onDragCancel = { scrubbing = false },
+                        onHorizontalDrag = { change, _ ->
+                            if (curMaxScroll > 1f && curMaxTx > 0f) {
+                                change.consume()
+                                val tx = (change.position.x - dragOff).coerceIn(0f, curMaxTx)
+                                scrollToPx((tx / curMaxTx) * curMaxScroll, false)
+                            }
+                        }
+                    )
+                }
+        ) {
+            // Mini-map canvas: garis 0 dB + bar & dot band + kurva respons
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                val w = size.width
+                val h = size.height
+                val midY = h / 2f
+                drawLine(Color(0x24FFFFFF), Offset(0f, midY), Offset(w, midY), strokeWidth = 1f)
+
+                val denom = totalContentPx.coerceAtLeast(1f)
+                val startPad = info.beforeContentPadding.toFloat()
+                for (i in 0 until cfg.bands.size) {
+                    val b = cfg.bands[i]
+                    val cx = ((startPad + i * unitPx + cardWPx / 2f) / denom) * w
+                    val bw = ((cardWPx / denom) * w * 0.55f).coerceIn(4.dp.toPx(), 18.dp.toPx())
+                    val g = if (b.type == "HP" || b.type == "LP") 0.0 else b.gain.coerceIn(-18.0, 18.0)
+                    val bh = ((abs(g) / 18.0) * (midY - 5.dp.toPx())).toFloat()
+                    if (bh > 1f) {
+                        val topY = if (g >= 0.0) midY - bh else midY
+                        drawRect(
+                            color = if (b.on) accent.copy(alpha = 0.32f) else Color(0x2E94A3B8),
+                            topLeft = Offset(cx - bw / 2f, topY),
+                            size = Size(bw, bh)
+                        )
+                    }
+                    val dotY = (midY - (g / 18.0) * (midY - 6.dp.toPx())).toFloat()
+                    drawCircle(
+                        color = if (b.on) accent.copy(alpha = 0.85f) else Color(0x7394A3B8),
+                        radius = 2.2.dp.toPx(),
+                        center = Offset(cx, dotY)
+                    )
+                }
+
+                // Kurva respons mini
+                val steps = 80
+                val fMin = 20.0
+                val fMax = 20000.0
+                val dbMax = 18.0
+                val path = Path()
+                for (k in 0..steps) {
+                    val f = fMin * (fMax / fMin).pow(k / steps.toDouble())
+                    val x = (k / steps.toFloat()) * w
+                    val d = responseDbAt(f, biquads, cfg.preampDb, sampleRate).coerceIn(-dbMax, dbMax)
+                    val y = midY - ((d / dbMax).toFloat() * (midY - 5.dp.toPx()))
+                    if (k == 0) path.moveTo(x, y) else path.lineTo(x, y)
+                }
+                drawPath(
+                    path = path,
+                    color = if (cfg.enabled) accent.copy(alpha = 0.72f) else Color(0x6E94A3B8),
+                    style = Stroke(width = 1.4.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
+                )
+            }
+
+            // Viewport thumb dgn grip '||'
+            Box(
+                modifier = Modifier
+                    .offset { IntOffset(thumbTx.roundToInt(), 0) }
+                    .padding(vertical = 2.dp)
+                    .fillMaxHeight()
+                    .width(with(density) { thumbWPx.toDp() })
+                    .alpha(if (isFull) 0.35f else 1f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(accent.copy(alpha = 0.22f))
+                    .border(1.5.dp, accent.copy(alpha = 0.78f), RoundedCornerShape(9.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Box(modifier = Modifier.size(width = 2.dp, height = 14.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x8CFFFFFF)))
+                    Box(modifier = Modifier.size(width = 2.dp, height = 14.dp).clip(RoundedCornerShape(2.dp)).background(Color(0x8CFFFFFF)))
+                }
+            }
+        }
+
+        Box(
             modifier = Modifier
-                .fillMaxWidth()
-                .height(30.dp)
-        )
+                .size(width = stepW, height = navH)
+                .alpha(if (canNext) 1f else 0.30f)
+                .clip(RoundedCornerShape(if (compact) 9.dp else 10.dp))
+                .background(Color(0x0EFFFFFF))
+                .border(1.dp, Color(0x1CFFFFFF), RoundedCornerShape(if (compact) 9.dp else 10.dp))
+                .clickable(enabled = canNext) {
+                    val step = maxOf(unitPx, viewportPx * 0.65f)
+                    scrollToPx(curScrollPx + step, true)
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Text("›", fontSize = if (compact) 16.sp else 18.sp, color = Color(0xFFE2E8F0))
+        }
     }
 }
 
