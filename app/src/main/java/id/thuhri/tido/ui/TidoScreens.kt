@@ -3553,21 +3553,21 @@ fun LyricsOverlay(
 
         val badgeBg = when {
             loading -> accent.copy(alpha = 0.20f)
-            isWordMode -> Color(0x2EFB923C)
+            isWordMode -> accent.copy(alpha = 0.28f)
             hasSynced -> accent.copy(alpha = 0.20f)
             isEmpty -> Color(0x2994A3B8)
             else -> accent.copy(alpha = 0.20f)
         }
         val badgeBorder = when {
             loading -> accent.copy(alpha = 0.42f)
-            isWordMode -> Color(0x57FB923C)
+            isWordMode -> accent.copy(alpha = 0.56f)
             hasSynced -> accent.copy(alpha = 0.42f)
             isEmpty -> Color(0x5794A3B8)
             else -> accent.copy(alpha = 0.42f)
         }
         val badgeText = when {
             loading -> accentSoft
-            isWordMode -> Color(0xFFFDBA74)
+            isWordMode -> accentSoft
             hasSynced -> accentSoft
             isEmpty -> Color(0xFFCBD5E1)
             else -> accentSoft
