@@ -2088,7 +2088,7 @@ private fun PeqResponseGraphCard(
                     cfg.bands.forEachIndexed { idx, b ->
                         val bx = xOf(b.freq)
                         val g = if (b.type == "HP" || b.type == "LP") 0.0 else b.gain
-                        val by = yOf(g).coerceIn(4.dp.toPx(), h - 4.dp.toPx())
+                        val by = yOf(g).coerceIn(4.dp.toPx(), (h - 4.dp.toPx()).coerceAtLeast(4.dp.toPx()))
                         val isDrag = idx == draggingIdx
                         val isSel = idx == selectedBandIdx
                         if (isDrag) {
@@ -2710,7 +2710,9 @@ private fun PeqMiniMapNavigator(
     var scrubbing by remember { mutableStateOf(false) }
     var dragOff by remember { mutableFloatStateOf(0f) }
 
-    val thumbWPx = (trackWPx * visibleFrac).coerceIn(with(density) { 40.dp.toPx() }, trackWPx.toFloat().coerceAtLeast(1f))
+    val maxThumbPx = trackWPx.toFloat().coerceAtLeast(1f)
+    val minThumbPx = minOf(with(density) { 40.dp.toPx() }, maxThumbPx)
+    val thumbWPx = (trackWPx * visibleFrac).coerceIn(minThumbPx, maxThumbPx)
     val maxTx = (trackWPx - thumbWPx).coerceAtLeast(0f)
     val thumbTx = if (isFull) 0f else scrollFrac * maxTx
 
