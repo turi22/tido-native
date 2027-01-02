@@ -1014,7 +1014,7 @@ private fun TidoAppRoot(
                 enter = fadeIn() + slideInVertically { -it / 2 },
                 exit = fadeOut() + slideOutVertically { -it / 2 }
             ) {
-                id.thuhri.tido.DownloadProgressPill(dlPill)
+                id.thuhri.tido.DownloadProgressPill(dlPill, ambient = pState.ambient)
             }
         }
 

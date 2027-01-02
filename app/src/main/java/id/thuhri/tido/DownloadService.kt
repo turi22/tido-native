@@ -74,6 +74,18 @@ import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.lerp
+import id.thuhri.tido.util.AmbientBackdrop
+import kotlin.math.pow
 
 data class DownloadPillState(
     val visible: Boolean = false,
@@ -83,23 +95,104 @@ data class DownloadPillState(
     val isError: Boolean = false
 )
 
+private fun pillRelLuminance(c: Color): Float {
+    fun ch(v: Float): Float =
+        if (v <= 0.03928f) v / 12.92f else ((v + 0.055f) / 1.055f).pow(2.4f)
+    return 0.2126f * ch(c.red) + 0.7152f * ch(c.green) + 0.0722f * ch(c.blue)
+}
+
+private fun computeSafeProgressFill(accent: Color, accentSoft: Color): Pair<Color, Color> {
+    val darkInk = Color(0xFF0A0B0E)
+    val whiteInk = Color.White
+    val baseLum = pillRelLuminance(accent)
+    return if (baseLum >= 0.26f) {
+        val fill = if (baseLum < 0.30f) lerp(accent, whiteInk, 0.08f) else accent
+        fill to darkInk
+    } else {
+        var fill = accent
+        if (pillRelLuminance(fill) < 0.045f) {
+            val liftTarget = if (pillRelLuminance(accentSoft) > 0.12f) accentSoft else Color(0xFF64748B)
+            var t = 0.25f
+            while (pillRelLuminance(fill) < 0.055f && t <= 0.65f) {
+                fill = lerp(accent, liftTarget, t)
+                t += 0.10f
+            }
+        }
+        if (pillRelLuminance(fill) > 0.135f) {
+            var t = 0.10f
+            while (pillRelLuminance(fill) > 0.135f && t <= 0.55f) {
+                fill = lerp(fill, darkInk, t)
+                t += 0.06f
+            }
+        }
+        fill to whiteInk
+    }
+}
+
 @Composable
-fun DownloadProgressPill(pill: DownloadPillState) {
+fun DownloadProgressPill(
+    pill: DownloadPillState,
+    ambient: AmbientBackdrop? = null
+) {
     val shape = RoundedCornerShape(999.dp)
-    val bgColor = when {
-        pill.isError -> Color(0xEB261418)
-        pill.isDone -> Color(0xEB13211B)
-        else -> Color(0xEB11141C)
+    val darkBase = Color(0xF20B0C10)
+    val accent = remember(ambient) {
+        if (ambient != null) {
+            Color(
+                red = ambient.accentR.coerceIn(0, 255),
+                green = ambient.accentG.coerceIn(0, 255),
+                blue = ambient.accentB.coerceIn(0, 255)
+            )
+        } else {
+            Color(0xFF64748B)
+        }
+    }
+    val accentSoft = remember(ambient) {
+        if (ambient != null) Color(ambient.softArgb).copy(alpha = 1f) else Color(0xFFCBD5E1)
+    }
+    val (fillBase, filledTextColor) = remember(accent, accentSoft) {
+        computeSafeProgressFill(accent, accentSoft)
+    }
+    val fillBrush = remember(fillBase, filledTextColor) {
+        if (filledTextColor == Color.White) {
+            Brush.horizontalGradient(listOf(lerp(fillBase, Color(0xFF0A0B0E), 0.14f), fillBase))
+        } else {
+            Brush.horizontalGradient(listOf(fillBase, lerp(fillBase, Color.White, 0.12f)))
+        }
+    }
+
+    val animFrac = remember { Animatable(if (pill.progress in 0..99) pill.progress / 100f else 0f) }
+    LaunchedEffect(pill.progress, pill.visible, pill.isDone, pill.isError) {
+        if (!pill.visible || pill.isDone || pill.isError || pill.progress !in 0..99) {
+            animFrac.snapTo(0f)
+            return@LaunchedEffect
+        }
+        val target = (pill.progress / 100f).coerceIn(0f, 1f)
+        if (target + 0.05f < animFrac.value) {
+            animFrac.snapTo(target)
+        } else {
+            animFrac.animateTo(
+                targetValue = target,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing)
+            )
+        }
+    }
+
+    val showFill = pill.progress in 0..99 && !pill.isError && !pill.isDone
+    val baseBgColor = when {
+        pill.isError -> Color(0xF02B1318)
+        pill.isDone -> Color(0xF0112A20)
+        else -> darkBase
+    }
+    val baseTintColor = when {
+        pill.isError || pill.isDone -> Color.Transparent
+        showFill -> accent.copy(alpha = 0.14f)
+        else -> accent.copy(alpha = 0.20f)
     }
     val borderColor = when {
-        pill.isError -> Color(0x88F87171)
-        pill.isDone -> Color(0x664ADE80)
-        else -> Color(0x36FFFFFF)
-    }
-    val barColor = when {
-        pill.isError -> Color(0xFFF87171)
-        pill.isDone -> Color(0xFF4ADE80)
-        else -> Color.White.copy(alpha = 0.80f)
+        pill.isError -> Color(0x99F87171)
+        pill.isDone -> Color(0x884ADE80)
+        else -> accent.copy(alpha = 0.52f)
     }
 
     Box(
@@ -107,21 +200,9 @@ fun DownloadProgressPill(pill: DownloadPillState) {
             .widthIn(max = 310.dp)
             .shadow(elevation = 10.dp, shape = shape, clip = false)
             .clip(shape)
-            .background(bgColor)
-            .border(1.dp, borderColor, shape)
+            .background(baseBgColor)
+            .background(baseTintColor)
     ) {
-        if (pill.progress in 0..99 && !pill.isError) {
-            val frac = (pill.progress / 100f).coerceIn(0f, 1f)
-            Box(modifier = Modifier.matchParentSize()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(frac)
-                        .height(2.5.dp)
-                        .align(Alignment.BottomStart)
-                        .background(barColor)
-                )
-            }
-        }
         Text(
             text = pill.text,
             color = Color.White,
@@ -130,6 +211,51 @@ fun DownloadProgressPill(pill: DownloadPillState) {
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        )
+
+        if (showFill) {
+            val edgeColor = if (filledTextColor == Color.White) {
+                accentSoft.copy(alpha = 0.55f)
+            } else {
+                Color.White.copy(alpha = 0.55f)
+            }
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawWithContent {
+                        val cutX = (size.width * animFrac.value).coerceIn(0f, size.width)
+                        if (cutX > 0.5f) {
+                            clipRect(left = 0f, top = 0f, right = cutX, bottom = size.height) {
+                                drawContent()
+                                if (cutX < size.width - 1f) {
+                                    drawLine(
+                                        color = edgeColor,
+                                        start = Offset(cutX, 0f),
+                                        end = Offset(cutX, size.height),
+                                        strokeWidth = 1.5.dp.toPx()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    .background(fillBrush)
+            ) {
+                Text(
+                    text = pill.text,
+                    color = filledTextColor,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                )
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .border(1.dp, borderColor, shape)
         )
     }
 }
