@@ -6,6 +6,7 @@ object SpectrumBridge {
     @Volatile private var hadSignal: Boolean = false
 
     fun readInto(out: FloatArray): Boolean {
+        SpectrumTap.touchConsumer()
         val src = SpectrumTap.latestBands
         val n = minOf(out.size, src.size)
         if (n <= 0) return false

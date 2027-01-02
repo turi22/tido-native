@@ -183,6 +183,14 @@ object SpectrumTap {
     private val ring = DoubleArray(FFT_SIZE)
     private var ringPos = 0
     private var lastEmitMs = 0L
+    @Volatile private var lastConsumerMs = 0L
+
+    fun touchConsumer() {
+        lastConsumerMs = android.os.SystemClock.uptimeMillis()
+    }
+
+    private fun isConsumerActive(now: Long): Boolean =
+        listener != null || (lastConsumerMs > 0L && now - lastConsumerMs <= 800L)
     private var sampleRate = 48000
 
     private val re = DoubleArray(FFT_SIZE)
@@ -205,6 +213,14 @@ object SpectrumTap {
         if (hopCount >= 512) {
             hopCount = 0
             val now = android.os.SystemClock.uptimeMillis()
+            if (!isConsumerActive(now)) {
+                if (lastEmitMs != 0L) {
+                    lastEmitMs = 0L
+                    smooth.fill(0f)
+                    latestBands = FloatArray(BANDS)
+                }
+                return
+            }
             if (now - lastEmitMs >= 38L) { // ~25 FPS
                 lastEmitMs = now
                 computeAndEmit()

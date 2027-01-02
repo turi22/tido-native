@@ -182,6 +182,8 @@ fun formatDurationMs(ms: Long): String {
 @Composable
 fun AmbientBackdropLayer(ambient: AmbientBackdrop?, solidLite: Boolean) {
     val accent = remember(ambient) { eqAccentColor(ambient) }
+    val mainBmp = remember(ambient?.bitmap) { ambient?.bitmap?.asImageBitmap() }
+    val glowBmp = remember(ambient?.glowBitmap) { ambient?.glowBitmap?.asImageBitmap() }
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -192,14 +194,14 @@ fun AmbientBackdropLayer(ambient: AmbientBackdrop?, solidLite: Boolean) {
                 )
             )
     ) {
-        if (ambient != null) {
+        if (ambient != null && mainBmp != null && glowBmp != null) {
             if (!solidLite) {
                 // .fp-amb-img: inset -20% (scale 1.40x), opacity 1.0
                 Image(
-                    bitmap = ambient.bitmap.asImageBitmap(),
+                    bitmap = mainBmp,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Medium,
+                    filterQuality = FilterQuality.Low,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -209,10 +211,10 @@ fun AmbientBackdropLayer(ambient: AmbientBackdrop?, solidLite: Boolean) {
                 )
                 // .fp-amb-glow: inset -24% * scale(1.12) (~1.66x), opacity 0.26
                 Image(
-                    bitmap = ambient.glowBitmap.asImageBitmap(),
+                    bitmap = glowBmp,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
-                    filterQuality = FilterQuality.Medium,
+                    filterQuality = FilterQuality.Low,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
@@ -2600,7 +2602,8 @@ private fun FpLyricsVizStrip(
         found
     }
 
-    val smoothMiniPos = rememberSmoothLyricPosMs(posMs)
+    val needWordWipe = isPlaying && activeIdx >= 0 && lines.getOrNull(activeIdx)?.words?.isNotEmpty() == true
+    val smoothMiniPos = rememberSmoothLyricPosMs(posMs, enabled = needWordWipe)
 
     Box(
         modifier = modifier
@@ -3401,6 +3404,7 @@ private fun rememberLiveLyricPosMs(
         if (!active) return@LaunchedEffect
         var anchorRaw = currentProvider()
         var anchorFrameNs = -1L
+        var lastEmitNs = 0L
         state.longValue = anchorRaw
         if (!isPlaying) return@LaunchedEffect
         while (true) {
@@ -3409,10 +3413,12 @@ private fun rememberLiveLyricPosMs(
                 if (anchorFrameNs < 0L || raw != anchorRaw) {
                     anchorRaw = raw
                     anchorFrameNs = frameNs
+                    lastEmitNs = frameNs
                     state.longValue = raw
-                } else {
+                } else if (frameNs - lastEmitNs >= 30_000_000L) {
                     val dtMs = (frameNs - anchorFrameNs) / 1_000_000L
                     if (dtMs in 0L..450L) {
+                        lastEmitNs = frameNs
                         state.longValue = anchorRaw + dtMs
                     }
                 }
@@ -3423,7 +3429,7 @@ private fun rememberLiveLyricPosMs(
 }
 
 @Composable
-private fun rememberSmoothLyricPosMs(rawPosMs: Long): androidx.compose.runtime.State<Long> {
+private fun rememberSmoothLyricPosMs(rawPosMs: Long, enabled: Boolean = true): androidx.compose.runtime.State<Long> {
     val state = remember { mutableLongStateOf(rawPosMs) }
     val currentRaw by rememberUpdatedState(rawPosMs)
     val anchorRaw = remember { mutableLongStateOf(rawPosMs) }
@@ -3443,16 +3449,18 @@ private fun rememberSmoothLyricPosMs(rawPosMs: Long): androidx.compose.runtime.S
         }
     }
 
-    LaunchedEffect(advancing.value) {
-        if (!advancing.value) return@LaunchedEffect
+    LaunchedEffect(advancing.value, enabled) {
+        if (!enabled || !advancing.value) return@LaunchedEffect
         var lastSeenRaw = anchorRaw.longValue
         var lastChangeFrameNs = -1L
-        while (advancing.value) {
+        var lastEmitNs = 0L
+        while (enabled && advancing.value) {
             withFrameNanos { frameNs ->
                 val raw = currentRaw
                 if (lastChangeFrameNs < 0L || raw != lastSeenRaw) {
                     lastSeenRaw = raw
                     lastChangeFrameNs = frameNs
+                    lastEmitNs = frameNs
                     val diff = raw - state.longValue
                     if (diff < -60L || diff > 1500L || diff >= 0L) {
                         state.longValue = raw
@@ -3463,8 +3471,13 @@ private fun rememberSmoothLyricPosMs(rawPosMs: Long): androidx.compose.runtime.S
                         advancing.value = false
                         state.longValue = raw
                     } else if (dtMs >= 0L) {
-                        val next = raw + dtMs
-                        if (next > state.longValue) state.longValue = next
+                        if (frameNs - lastEmitNs >= 30_000_000L) {
+                            val next = raw + dtMs
+                            if (next > state.longValue) {
+                                lastEmitNs = frameNs
+                                state.longValue = next
+                            }
+                        }
                     }
                 }
             }
