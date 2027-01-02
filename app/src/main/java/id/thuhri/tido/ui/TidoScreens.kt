@@ -1408,7 +1408,8 @@ fun FullPlayerOverlay(
     onSelectQuality: ((AudioQualityOption) -> Unit)? = null,
     onFetchMotionCover: (suspend (source: String, track: TrackItem) -> MotionCoverData?)? = null,
     onFetchMotionPalette: (suspend (rawUrl: String) -> MotionPaletteData?)? = null,
-    motionRequestHeaders: ((playbackUrl: String) -> Map<String, String>)? = null
+    motionRequestHeaders: ((playbackUrl: String) -> Map<String, String>)? = null,
+    covered: Boolean = false
 ) {
     AnimatedVisibility(
         visible = visible && state.currentTrack != null,
@@ -2378,7 +2379,7 @@ fun FullPlayerOverlay(
                                             }
                                         }
                                         FpLyricsVizStripSlot(
-                                            visible = visible,
+                                            visible = visible && !covered,
                                             stripMode = stripMode,
                                             isPlaying = state.isPlaying,
                                             currentTrackId = track.id,
@@ -2426,7 +2427,7 @@ fun FullPlayerOverlay(
                                 }
                                 Spacer(Modifier.height(10.dp))
                                 FpLyricsVizStripSlot(
-                                    visible = visible,
+                                    visible = visible && !covered,
                                     stripMode = stripMode,
                                     isPlaying = state.isPlaying,
                                     currentTrackId = track.id,
@@ -3428,10 +3429,12 @@ private fun rememberLiveLyricPosMs(
     active: Boolean,
     isPlaying: Boolean,
     posProvider: () -> Long,
-    fallbackPosMs: Long
+    fallbackPosMs: Long,
+    smoothWord: Boolean = true
 ): androidx.compose.runtime.State<Long> {
     val state = remember { mutableLongStateOf(fallbackPosMs) }
     val currentProvider by rememberUpdatedState(posProvider)
+    val curIntervalNs by rememberUpdatedState(if (smoothWord) 32_000_000L else 180_000_000L)
     LaunchedEffect(active, isPlaying, fallbackPosMs) {
         if (!active || !isPlaying) {
             state.longValue = fallbackPosMs
@@ -3446,13 +3449,16 @@ private fun rememberLiveLyricPosMs(
         if (!isPlaying) return@LaunchedEffect
         while (true) {
             withFrameNanos { frameNs ->
+                if (anchorFrameNs >= 0L && (frameNs - lastEmitNs) < curIntervalNs) {
+                    return@withFrameNanos
+                }
                 val raw = currentProvider()
                 if (anchorFrameNs < 0L || raw != anchorRaw) {
                     anchorRaw = raw
                     anchorFrameNs = frameNs
                     lastEmitNs = frameNs
                     state.longValue = raw
-                } else if (frameNs - lastEmitNs >= 30_000_000L) {
+                } else {
                     val dtMs = (frameNs - anchorFrameNs) / 1_000_000L
                     if (dtMs in 0L..450L) {
                         lastEmitNs = frameNs
@@ -3559,7 +3565,7 @@ private fun WipeLyricText(
             },
             modifier = Modifier.fillMaxWidth()
         )
-        // Lapis 2: teks terang putih yang disapu mulus dengan mask DstOut per baris visual
+        // Lapis 2: teks terang putih disapu dengan clipRect tanpa Offscreen / DstOut
         if (wipeActive && renderData.spans.isNotEmpty()) {
             Text(
                 text = renderData.text,
@@ -3571,7 +3577,6 @@ private fun WipeLyricText(
                 overflow = overflow,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
                     .drawWithContent {
                         val layout = layoutRef
                         if (layout == null || layout.layoutInput.text.text != renderData.text) {
@@ -3583,29 +3588,29 @@ private fun WipeLyricText(
                         if (pos <= firstStart) {
                             return@drawWithContent
                         }
-                        drawContent()
                         if (pos >= lastEnd) {
+                            drawContent()
                             return@drawWithContent
                         }
 
                         val textLen = renderData.text.length
+                        if (textLen <= 0) return@drawWithContent
                         val lineCount = layout.lineCount
-                        val maxFeatherPx = 11.dp.toPx()
+                        var fullTop = -1f
+                        var fullBottom = -1f
 
                         for (lineIdx in 0 until lineCount) {
                             val lineStartChar = layout.getLineStart(lineIdx)
                             val lineEndChar = layout.getLineEnd(lineIdx, visibleEnd = true)
                             val rectTop = if (lineIdx == 0) 0f else layout.getLineTop(lineIdx)
                             val rectBottom = if (lineIdx == lineCount - 1) size.height else layout.getLineTop(lineIdx + 1)
-                            val rectHeight = (rectBottom - rectTop).coerceAtLeast(0f)
-                            if (rectHeight <= 0f) continue
+                            if (rectBottom <= rectTop) continue
 
                             var hasAny = false
                             var allDone = true
                             var anyStarted = false
                             var foundCut = false
-                            var fadeStart = 0f
-                            var fadeEnd = 1f
+                            var cutX = if (!isRtl) 0f else size.width
 
                             for (sp in renderData.spans) {
                                 if (sp.endIdx <= lineStartChar || sp.startIdx >= lineEndChar) continue
@@ -3622,25 +3627,13 @@ private fun WipeLyricText(
                                 if (pos >= sp.endMs) {
                                     anyStarted = true
                                     if (!foundCut) {
-                                        if (!isRtl) {
-                                            fadeStart = tokRight
-                                            fadeEnd = tokRight + 0.5f
-                                        } else {
-                                            fadeStart = tokLeft - 0.5f
-                                            fadeEnd = tokLeft
-                                        }
+                                        cutX = if (!isRtl) tokRight else tokLeft
                                     }
                                 } else if (pos <= sp.startMs) {
                                     allDone = false
                                     if (!foundCut) {
                                         if (!anyStarted) {
-                                            if (!isRtl) {
-                                                fadeStart = tokLeft - 0.5f
-                                                fadeEnd = tokLeft
-                                            } else {
-                                                fadeStart = tokRight
-                                                fadeEnd = tokRight + 0.5f
-                                            }
+                                            cutX = if (!isRtl) tokLeft else tokRight
                                         }
                                         foundCut = true
                                     }
@@ -3657,73 +3650,64 @@ private fun WipeLyricText(
                                     } else {
                                         rawPct
                                     }
-                                    if (localPct <= 0f) {
-                                        if (!isRtl) {
-                                            fadeStart = tokLeft - 0.5f
-                                            fadeEnd = tokLeft
-                                        } else {
-                                            fadeStart = tokRight
-                                            fadeEnd = tokRight + 0.5f
-                                        }
-                                        foundCut = true
-                                    } else if (localPct >= 1f) {
-                                        if (!isRtl) {
-                                            fadeStart = tokRight
-                                            fadeEnd = tokRight + 0.5f
-                                        } else {
-                                            fadeStart = tokLeft - 0.5f
-                                            fadeEnd = tokLeft
-                                        }
+                                    cutX = if (!isRtl) {
+                                        tokLeft + localPct * tokWidth
                                     } else {
-                                        val edge = 0.08f
-                                        val p1 = (localPct * (1f + edge) - edge).coerceIn(0f, 1f)
-                                        val p2 = (localPct * (1f + edge)).coerceIn(0f, 1f)
-                                        if (!isRtl) {
-                                            fadeStart = tokLeft + p1 * tokWidth
-                                            fadeEnd = (tokLeft + p2 * tokWidth).coerceAtLeast(fadeStart + 0.5f)
-                                        } else {
-                                            val r1 = (1f - p2).coerceIn(0f, 1f)
-                                            val r2 = (1f - p1).coerceIn(0f, 1f)
-                                            fadeStart = tokLeft + r1 * tokWidth
-                                            fadeEnd = (tokLeft + r2 * tokWidth).coerceAtLeast(fadeStart + 0.5f)
-                                        }
-                                        foundCut = true
+                                        tokLeft + (1f - localPct) * tokWidth
                                     }
+                                    foundCut = true
                                 }
                                 if (foundCut) break
                             }
 
-                            if (!hasAny || allDone) continue
-                            if (!anyStarted) {
-                                drawRect(
-                                    color = Color.Black,
-                                    topLeft = Offset(0f, rectTop),
-                                    size = Size(size.width, rectHeight),
-                                    blendMode = BlendMode.DstOut
-                                )
+                            if (hasAny && allDone) {
+                                if (fullTop < 0f) fullTop = rectTop
+                                fullBottom = rectBottom
                             } else {
-                                val safeEnd = fadeEnd.coerceAtLeast(fadeStart + 0.5f)
-                                val eraseBrush = if (!isRtl) {
-                                    Brush.horizontalGradient(
-                                        0f to Color.Transparent,
-                                        1f to Color.Black,
-                                        startX = fadeStart,
-                                        endX = safeEnd
-                                    )
-                                } else {
-                                    Brush.horizontalGradient(
-                                        0f to Color.Black,
-                                        1f to Color.Transparent,
-                                        startX = fadeStart,
-                                        endX = safeEnd
-                                    )
+                                if (fullTop >= 0f) {
+                                    androidx.compose.ui.graphics.drawscope.clipRect(
+                                        left = 0f,
+                                        top = fullTop,
+                                        right = size.width,
+                                        bottom = fullBottom
+                                    ) {
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    fullTop = -1f
                                 }
-                                drawRect(
-                                    brush = eraseBrush,
-                                    topLeft = Offset(0f, rectTop),
-                                    size = Size(size.width, rectHeight),
-                                    blendMode = BlendMode.DstOut
-                                )
+                                if (hasAny && anyStarted) {
+                                    val cx = cutX.coerceIn(0f, size.width)
+                                    if (!isRtl && cx > 0.5f) {
+                                        androidx.compose.ui.graphics.drawscope.clipRect(
+                                            left = 0f,
+                                            top = rectTop,
+                                            right = cx,
+                                            bottom = rectBottom
+                                        ) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                    } else if (isRtl && cx < size.width - 0.5f) {
+                                        androidx.compose.ui.graphics.drawscope.clipRect(
+                                            left = cx,
+                                            top = rectTop,
+                                            right = size.width,
+                                            bottom = rectBottom
+                                        ) {
+                                            this@drawWithContent.drawContent()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (fullTop >= 0f) {
+                            androidx.compose.ui.graphics.drawscope.clipRect(
+                                left = 0f,
+                                top = fullTop,
+                                right = size.width,
+                                bottom = fullBottom
+                            ) {
+                                this@drawWithContent.drawContent()
                             }
                         }
                     }
@@ -3842,11 +3826,13 @@ fun LyricsOverlay(
         val isEmpty = !loading && lines.isEmpty() && lyrics?.plain.isNullOrBlank()
         val isRtl = lyrics?.rtl == true
         val offsetMs = kotlin.math.round(offsetSec * 1000.0).toLong()
+        val hasWordTiming = remember(lines) { lines.any { it.words.isNotEmpty() } }
         val liveRawPos = rememberLiveLyricPosMs(
             active = visible && hasSynced,
             isPlaying = isPlaying,
             posProvider = positionProvider,
-            fallbackPosMs = fallbackPosMs
+            fallbackPosMs = fallbackPosMs,
+            smoothWord = isWordMode || hasWordTiming
         )
 
         val activeIdx by remember(lines, offsetMs) {
@@ -4052,33 +4038,18 @@ fun LyricsOverlay(
                     }
                 }
 
+                val edgeTint = remember(accent) {
+                    Color(
+                        red = (0.031f + accent.red * 0.08f).coerceIn(0f, 1f),
+                        green = (0.043f + accent.green * 0.08f).coerceIn(0f, 1f),
+                        blue = (0.078f + accent.blue * 0.08f).coerceIn(0f, 1f),
+                        alpha = 1f
+                    )
+                }
                 Box(
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
-                        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-                        .drawWithContent {
-                            drawContent()
-                            val h = size.height
-                            if (h <= 4f) return@drawWithContent
-                            val topFadePx = 56.dp.toPx().coerceAtMost(h * 0.22f)
-                            val botFadePx = 76.dp.toPx().coerceAtMost(h * 0.22f)
-                            val ts = (topFadePx / h).coerceIn(0.02f, 0.25f)
-                            val bs = (1f - botFadePx / h).coerceIn(0.75f, 0.98f)
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    (ts * 0.35f) to Color.Black.copy(alpha = 0.25f),
-                                    (ts * 0.70f) to Color.Black.copy(alpha = 0.72f),
-                                    ts to Color.Black,
-                                    bs to Color.Black,
-                                    (bs + (1f - bs) * 0.30f) to Color.Black.copy(alpha = 0.72f),
-                                    (bs + (1f - bs) * 0.65f) to Color.Black.copy(alpha = 0.25f),
-                                    1f to Color.Transparent
-                                ),
-                                blendMode = BlendMode.DstIn
-                            )
-                        }
                 ) {
                     when {
                         loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -4176,6 +4147,32 @@ fun LyricsOverlay(
                             }
                         }
                     }
+                    Spacer(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to edgeTint.copy(alpha = 0.88f),
+                                    0.5f to edgeTint.copy(alpha = 0.36f),
+                                    1f to Color.Transparent
+                                )
+                            )
+                    )
+                    Spacer(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .height(72.dp)
+                            .background(
+                                Brush.verticalGradient(
+                                    0f to Color.Transparent,
+                                    0.45f to edgeTint.copy(alpha = 0.38f),
+                                    1f to edgeTint.copy(alpha = 0.90f)
+                                )
+                            )
+                    )
                 }
             }
 

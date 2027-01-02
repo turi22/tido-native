@@ -638,7 +638,7 @@ private fun TidoAppRoot(
     }
 
     LaunchedEffect(showLyrics, pState.currentTrack?.id) {
-        player.setHighFreqPolling(showLyrics)
+        player.setHighFreqPolling(false)
         if (showLyrics && pState.currentTrack != null) loadLyrics(force = false)
     }
 
@@ -935,7 +935,8 @@ private fun TidoAppRoot(
                 player.setRepeatMode(next)
                 onToast(if (next == id.thuhri.tido.player.RepeatMode.RADIO) "Autoplay Radio: ON" else "Autoplay Radio: OFF")
             },
-            onAddTrackToPlaylist = { tr -> playlistTargetTrack = tr }
+            onAddTrackToPlaylist = { tr -> playlistTargetTrack = tr },
+            covered = showLyrics || showPeqModal
         )
 
         LyricsOverlay(
