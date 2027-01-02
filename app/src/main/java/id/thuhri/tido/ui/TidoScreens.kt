@@ -158,6 +158,15 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.ui.platform.LocalConfiguration
 
 enum class MainTab(val label: String) {
     HOME("Beranda"),
@@ -1577,17 +1586,32 @@ fun FullPlayerOverlay(
                         .background(Color(0xFF070A16).copy(alpha = 0.48f * queueDimProgress))
                 )
             }
-            Column(
-                modifier = Modifier
+            val fpCfg = LocalConfiguration.current
+            val isLandscape = fpCfg.screenWidthDp > fpCfg.screenHeightDp && fpCfg.screenWidthDp >= 560
+            val fpLayoutDir = LocalLayoutDirection.current
+            val fpOuterMod = if (isLandscape) {
+                val safeInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).asPaddingValues()
+                val padStart = safeInsets.calculateStartPadding(fpLayoutDir).coerceAtLeast(18.dp)
+                val padEnd = safeInsets.calculateEndPadding(fpLayoutDir).coerceAtLeast(18.dp)
+                val padTop = safeInsets.calculateTopPadding().coerceAtLeast(6.dp)
+                val padBottom = safeInsets.calculateBottomPadding().coerceAtLeast(4.dp)
+                Modifier
+                    .fillMaxSize()
+                    .padding(start = padStart, end = padEnd, top = padTop, bottom = padBottom)
+            } else {
+                Modifier
                     .fillMaxSize()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp),
+                    .padding(horizontal = 20.dp)
+            }
+            Column(
+                modifier = fpOuterMod,
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 // Header
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(vertical = if (isLandscape) 4.dp else 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
@@ -1772,416 +1796,649 @@ fun FullPlayerOverlay(
                     beyondBoundsPageCount = 1
                 ) { page ->
                     if (page == 0) {
-                        Column(
-                            modifier = Modifier.fillMaxSize(),
-                            horizontalAlignment = Alignment.CenterHorizontally
-                        ) {
-                Spacer(Modifier.weight(0.32f))
+                        val accentGlow = accent
+                        val accentCore = accentSoft
 
-                // Case + piringan vinyl + tumpukan kartu miring
-                VinylCoverStack(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(1.08f),
-                    accentColor = accent
-                ) {
-                    Box(modifier = Modifier.fillMaxSize()) {
-                        CoverImage(
-                            url = track.cover,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                        val curTarget = activeMotionTarget
-                        if (motionSource != "off" && curTarget != null) {
-                            MotionCoverVideoLayer(
-                                target = curTarget,
-                                playNow = shouldPlayMotionNow,
-                                requestHeadersProvider = motionRequestHeaders,
-                                onPlayingFrameChanged = { playing ->
-                                    motionPlayingFrameKey = if (playing) motionKey else {
-                                        if (motionPlayingFrameKey == motionKey) "" else motionPlayingFrameKey
-                                    }
-                                },
-                                onError = {
-                                    motionFailAt[motionKey] = System.currentTimeMillis()
-                                    if (motionCoverEntry?.first == motionKey) motionCoverEntry = null
-                                    if (motionPlayingFrameKey == motionKey) motionPlayingFrameKey = ""
-                                    if (motionAmbientEntry?.first == curTarget.rawUrl) motionAmbientEntry = null
-                                },
-                                modifier = Modifier.fillMaxSize()
-                            )
-                        }
-                    }
-                }
-
-                Spacer(Modifier.weight(0.28f))
-
-                // Metadata + Action Pill
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            track.title,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = Color.White,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Spacer(Modifier.height(2.dp))
-                        Text(track.artist, fontSize = 14.sp, color = TidoColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        if (track.album.isNotBlank()) {
-                            Text(track.album, fontSize = 12.sp, color = TidoColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .tidoDropShadow(alpha = 0.22f, blurRadius = 9.dp, offsetY = 4.dp)
-                            .tidoDropShadow(alpha = 0.13f, blurRadius = 3.dp, offsetY = 1.5.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(Color(0x16FFFFFF))
-                            .border(
-                                1.dp,
-                                Brush.verticalGradient(
-                                    0.00f to Color(0x40FFFFFF),
-                                    0.30f to Color(0x22FFFFFF),
-                                    1.00f to Color(0x14FFFFFF)
-                                ),
-                                RoundedCornerShape(999.dp)
-                            )
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(onClick = onToggleLike, modifier = Modifier.size(34.dp)) {
-                            Icon(
-                                if (state.isLiked) TidoIcons.HeartFilled else TidoIcons.HeartOutline,
-                                "Suka",
-                                tint = if (state.isLiked) Color(0xFFF43F5E) else Color(0xEBFFFFFF),
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                        IconButton(onClick = onOpenLyrics, modifier = Modifier.size(34.dp)) {
-                            Icon(
-                                FullLyricsNoteIcon,
-                                "Lirik Penuh",
-                                tint = Color(0xEBFFFFFF),
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                        IconButton(onClick = {
-                            showQualityMenu = false
-                            showMoreModal = true
-                        }, modifier = Modifier.size(34.dp)) {
-                            Icon(MoreHorizIcon, "Opsi pemutar", tint = Color(0xEBFFFFFF), modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
-
-                if (!state.errorMessage.isNullOrBlank()) {
-                    Text(state.errorMessage, color = Color(0xFFFCA5A5), fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                FpLyricsVizStrip(
-                    visible = visible,
-                    stripMode = stripMode,
-                    isPlaying = state.isPlaying,
-                    currentTrackId = track.id,
-                    lyrics = lyrics,
-                    lyricsLoading = lyricsLoading,
-                    posMs = pos,
-                    accentColor = accent,
-                    softColor = accentSoft,
-                    onOpenLyrics = onOpenLyrics,
-                    modifier = Modifier.fillMaxWidth().height(90.dp)
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                // Pakai exact palet dari web_player.html (--fp-accent & --fp-accent-soft)
-                val accentGlow = accent
-                val accentCore = accentSoft
-
-                // Seekbar ramping + trail glow + thumb neon berlapis (Slider disembunyikan total pakai alpha(0f))
-                Box(
-                    modifier = Modifier.fillMaxWidth().height(26.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Spacer(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(26.dp)
-                            .drawBehind {
-                                val trackH = 3.8.dp.toPx()
-                                val y = (size.height - trackH) / 2f
-                                val thumbR = 5.8.dp.toPx()
-                                val activeW = (size.width * sliderVal).coerceIn(0f, size.width)
-                                val tx = activeW.coerceIn(thumbR + 0.8.dp.toPx(), size.width - thumbR - 0.8.dp.toPx())
-                                val ty = size.height / 2f
-
-                                drawRoundRect(
-                                    color = Color(0x29FFFFFF),
-                                    topLeft = Offset(0f, y),
-                                    size = androidx.compose.ui.geometry.Size(size.width, trackH),
-                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH, trackH)
+                        val coverContent: @Composable () -> Unit = {
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                CoverImage(
+                                    url = track.cover,
+                                    modifier = Modifier.fillMaxSize()
                                 )
-                                if (activeW > 1f) {
-                                    drawRoundRect(
-                                        brush = Brush.horizontalGradient(
-                                            colors = listOf(accent.copy(alpha = 0.56f), accentCore),
-                                            startX = 0f,
-                                            endX = activeW
-                                        ),
-                                        topLeft = Offset(0f, y),
-                                        size = androidx.compose.ui.geometry.Size(activeW, trackH),
-                                        cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH, trackH)
+                                val curTarget = activeMotionTarget
+                                if (motionSource != "off" && curTarget != null) {
+                                    MotionCoverVideoLayer(
+                                        target = curTarget,
+                                        playNow = shouldPlayMotionNow,
+                                        requestHeadersProvider = motionRequestHeaders,
+                                        onPlayingFrameChanged = { playing ->
+                                            motionPlayingFrameKey = if (playing) motionKey else {
+                                                if (motionPlayingFrameKey == motionKey) "" else motionPlayingFrameKey
+                                            }
+                                        },
+                                        onError = {
+                                            motionFailAt[motionKey] = System.currentTimeMillis()
+                                            if (motionCoverEntry?.first == motionKey) motionCoverEntry = null
+                                            if (motionPlayingFrameKey == motionKey) motionPlayingFrameKey = ""
+                                            if (motionAmbientEntry?.first == curTarget.rawUrl) motionAmbientEntry = null
+                                        },
+                                        modifier = Modifier.fillMaxSize()
                                     )
                                 }
-                                // Halo rapat di luar thumb sesuai referensi
-                                val haloR = 12.5.dp.toPx()
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        0.00f to accentGlow.copy(alpha = 0.55f),
-                                        0.48f to accentGlow.copy(alpha = 0.44f),
-                                        0.72f to accentGlow.copy(alpha = 0.14f),
-                                        1.00f to Color.Transparent,
-                                        center = Offset(tx, ty),
-                                        radius = haloR
-                                    ),
-                                    radius = haloR,
-                                    center = Offset(tx, ty)
-                                )
-                                drawCircle(Color.White, radius = thumbR, center = Offset(tx, ty))
-                                drawCircle(
-                                    color = accentCore.copy(alpha = 0.85f),
-                                    radius = thumbR,
-                                    center = Offset(tx, ty),
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx())
-                                )
                             }
-                    )
-                    Slider(
-                        value = sliderVal,
-                        onValueChange = { dragging = true; dragPos = it },
-                        onValueChangeFinished = { onSeek((dragPos * dur).toLong()); dragging = false },
-                        colors = SliderDefaults.colors(
-                            thumbColor = Color.Transparent,
-                            activeTrackColor = Color.Transparent,
-                            inactiveTrackColor = Color.Transparent
-                        ),
-                        modifier = Modifier.fillMaxWidth().alpha(0f)
-                    )
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text(formatDurationMs(if (dragging) (dragPos * dur).toLong() else pos), fontSize = 11.5.sp, color = TidoColors.TextMuted)
-                    Text(formatDurationMs(dur), fontSize = 11.5.sp, color = TidoColors.TextMuted)
-                }
-
-                Spacer(Modifier.height(10.dp))
-
-                // Kontrol utama: Play/Pause ring neon (tengah gelap + inset rim + outer bloom) & ikon/dot glow
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier.size(width = 48.dp, height = 52.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        IconButton(onClick = onToggleShuffle) {
-                            Icon(
-                                TidoIcons.Shuffle,
-                                "Acak",
-                                tint = if (state.shuffle) accentCore else Color(0x9ECBD5E1),
-                                modifier = Modifier.size(20.dp)
-                            )
                         }
-                        if (state.shuffle) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 2.dp)
-                                    .size(4.5.dp)
-                                    .drawBehind {
-                                        drawCircle(
-                                            brush = Brush.radialGradient(
-                                                0.00f to accentGlow.copy(alpha = 0.48f),
-                                                0.46f to accentGlow.copy(alpha = 0.16f),
-                                                1.00f to Color.Transparent,
-                                                radius = 6.5.dp.toPx()
-                                            ),
-                                            radius = 6.5.dp.toPx()
-                                        )
-                                        drawCircle(color = accentCore, radius = 2.2.dp.toPx())
+
+                        val renderMetaAndPill: @Composable (Boolean, Boolean) -> Unit = { landscape, compact ->
+                            val titleSize = if (!landscape) 21.sp else if (compact) 16.sp else 18.sp
+                            val artistSize = if (!landscape) 14.sp else if (compact) 12.sp else 13.sp
+                            val albumSize = if (!landscape) 12.sp else if (compact) 10.5.sp else 11.sp
+                            val albumColor = if (landscape) Color.White.copy(alpha = 0.56f) else TidoColors.TextDim
+                            val pillBtnSize = if (compact) 30.dp else 34.dp
+                            val heartSize = if (compact) 17.dp else 19.dp
+                            val iconSize = if (compact) 16.dp else 18.dp
+                            val pillPadH = if (compact) 5.dp else 6.dp
+                            val pillPadV = if (!landscape) 4.dp else if (compact) 2.dp else 3.dp
+
+                            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        track.title,
+                                        fontSize = titleSize,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (!compact) Spacer(Modifier.height(if (landscape) 1.dp else 2.dp))
+                                    Text(track.artist, fontSize = artistSize, color = TidoColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (track.album.isNotBlank()) {
+                                        Text(track.album, fontSize = albumSize, color = albumColor, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     }
-                            )
-                        }
-                    }
-                    IconButton(onClick = onPrev, modifier = Modifier.size(46.dp)) {
-                        Icon(TidoIcons.SkipPrev, "Sebelumnya", tint = Color(0xF0F1F5F9), modifier = Modifier.size(24.dp))
-                    }
-                    Box(
-                        modifier = Modifier
-                            .size(78.dp)
-                            .drawBehind {
-                                val ringR = 32.dp.toPx()
-                                // Drop shadow halus agar tombol Play terasa melayang
-                                val shadowCenter = Offset(center.x, center.y + 5.dp.toPx())
-                                val shadowR = ringR + 8.dp.toPx()
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        0.00f to Color.Black.copy(alpha = 0.18f),
-                                        0.55f to Color.Black.copy(alpha = 0.10f),
-                                        1.00f to Color.Transparent,
-                                        center = shadowCenter,
-                                        radius = shadowR
-                                    ),
-                                    radius = shadowR,
-                                    center = shadowCenter
-                                )
-                                // Satu halo luar pendek & rapat di pinggir ring
-                                val outerR = ringR + 10.dp.toPx()
-                                val ringRatio = (ringR / outerR).coerceIn(0.1f, 0.9f)
-                                val rem = 1f - ringRatio
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        0.00f to Color.Transparent,
-                                        (ringRatio - 0.02f).coerceAtLeast(0f) to Color.Transparent,
-                                        ringRatio to accentGlow.copy(alpha = 0.34f),
-                                        ringRatio + rem * 0.30f to accentGlow.copy(alpha = 0.13f),
-                                        ringRatio + rem * 0.65f to accentGlow.copy(alpha = 0.03f),
-                                        1.00f to Color.Transparent,
-                                        center = center,
-                                        radius = outerR
-                                    ),
-                                    radius = outerR,
-                                    center = center
-                                )
-                                // Isi tengah gelap bersih dengan sentuhan aksen tipis di bawah
-                                val fillCenter = Offset(center.x, center.y + ringR * 0.44f)
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        0.00f to accent.copy(alpha = 0.14f),
-                                        0.55f to Color(0xA6141922),
-                                        1.00f to Color(0xC20B0E14),
-                                        center = fillCenter,
-                                        radius = ringR * 1.45f
-                                    ),
-                                    radius = ringR,
-                                    center = center
-                                )
-                                // Inset rim halus
-                                drawCircle(
-                                    brush = Brush.radialGradient(
-                                        0.00f to Color.Transparent,
-                                        0.78f to Color.Transparent,
-                                        0.94f to accentCore.copy(alpha = 0.08f),
-                                        1.00f to accentCore.copy(alpha = 0.18f),
-                                        center = center,
-                                        radius = ringR
-                                    ),
-                                    radius = ringR,
-                                    center = center
-                                )
-                                drawCircle(
-                                    color = accentGlow.copy(alpha = 0.12f),
-                                    radius = ringR,
-                                    center = center,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 3.2.dp.toPx())
-                                )
-                                drawCircle(
-                                    color = accentCore,
-                                    radius = ringR,
-                                    center = center,
-                                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 2.0.dp.toPx())
-                                )
-                            },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(64.dp)
-                                .clip(CircleShape)
-                                .clickable(onClick = onTogglePlay),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (state.isBuffering) {
-                                CircularProgressIndicator(color = Color.White, strokeWidth = 2.6.dp, modifier = Modifier.size(24.dp))
-                            } else {
-                                Icon(if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play, "Putar/Jeda", tint = Color.White, modifier = Modifier.size(26.dp))
-                            }
-                        }
-                    }
-                    IconButton(onClick = onNext, modifier = Modifier.size(46.dp)) {
-                        Icon(TidoIcons.SkipNext, "Berikutnya", tint = Color(0xF0F1F5F9), modifier = Modifier.size(24.dp))
-                    }
-                    Box(
-                        modifier = Modifier.size(width = 48.dp, height = 52.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        val isRadioMode = state.radioActive || state.repeatMode == RepeatMode.RADIO
-                        val repeatActive = state.radioActive || state.repeatMode != RepeatMode.OFF
-                        val loopDesc = when {
-                            state.radioActive -> "Radio aktif — ketuk untuk matikan Radio & aktifkan Loop"
-                            state.repeatMode == RepeatMode.ALL -> "Loop: Semua"
-                            state.repeatMode == RepeatMode.ONE -> "Loop: 1 lagu"
-                            state.repeatMode == RepeatMode.RADIO -> "Autoplay Radio"
-                            else -> "Loop: Mati"
-                        }
-                        Box(contentAlignment = Alignment.Center) {
-                            IconButton(onClick = onCycleRepeat) {
-                                Icon(
-                                    if (isRadioMode) ArrowRightIcon else TidoIcons.Repeat,
-                                    loopDesc,
-                                    tint = if (repeatActive) accentCore else Color(0x9ECBD5E1),
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            if (!state.radioActive && state.repeatMode == RepeatMode.ONE) {
-                                Text("1", fontSize = 8.sp, fontWeight = FontWeight.ExtraBold, color = accentCore)
-                            }
-                        }
-                        if (repeatActive) {
-                            Box(
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(bottom = 2.dp)
-                                    .size(4.5.dp)
-                                    .drawBehind {
-                                        drawCircle(
-                                            brush = Brush.radialGradient(
-                                                0.00f to accentGlow.copy(alpha = 0.48f),
-                                                0.46f to accentGlow.copy(alpha = 0.16f),
-                                                1.00f to Color.Transparent,
-                                                radius = 6.5.dp.toPx()
+                                }
+                                Spacer(Modifier.width(if (compact) 8.dp else 10.dp))
+                                Row(
+                                    modifier = Modifier
+                                        .tidoDropShadow(alpha = 0.22f, blurRadius = 9.dp, offsetY = 4.dp)
+                                        .tidoDropShadow(alpha = 0.13f, blurRadius = 3.dp, offsetY = 1.5.dp)
+                                        .clip(RoundedCornerShape(999.dp))
+                                        .background(Color(0x16FFFFFF))
+                                        .border(
+                                            1.dp,
+                                            Brush.verticalGradient(
+                                                0.00f to Color(0x40FFFFFF),
+                                                0.30f to Color(0x22FFFFFF),
+                                                1.00f to Color(0x14FFFFFF)
                                             ),
-                                            radius = 6.5.dp.toPx()
+                                            RoundedCornerShape(999.dp)
                                         )
-                                        drawCircle(color = accentCore, radius = 2.2.dp.toPx())
+                                        .padding(horizontal = pillPadH, vertical = pillPadV),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (compact) {
+                                        Box(
+                                            modifier = Modifier.size(pillBtnSize).clip(CircleShape).clickable(onClick = onToggleLike),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                if (state.isLiked) TidoIcons.HeartFilled else TidoIcons.HeartOutline,
+                                                "Suka",
+                                                tint = if (state.isLiked) Color(0xFFF43F5E) else Color(0xEBFFFFFF),
+                                                modifier = Modifier.size(heartSize)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier.size(pillBtnSize).clip(CircleShape).clickable(onClick = onOpenLyrics),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                FullLyricsNoteIcon,
+                                                "Lirik Penuh",
+                                                tint = Color(0xEBFFFFFF),
+                                                modifier = Modifier.size(iconSize)
+                                            )
+                                        }
+                                        Box(
+                                            modifier = Modifier.size(pillBtnSize).clip(CircleShape).clickable {
+                                                showQualityMenu = false
+                                                showMoreModal = true
+                                            },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(MoreHorizIcon, "Opsi pemutar", tint = Color(0xEBFFFFFF), modifier = Modifier.size(iconSize))
+                                        }
+                                    } else {
+                                        IconButton(onClick = onToggleLike, modifier = Modifier.size(pillBtnSize)) {
+                                            Icon(
+                                                if (state.isLiked) TidoIcons.HeartFilled else TidoIcons.HeartOutline,
+                                                "Suka",
+                                                tint = if (state.isLiked) Color(0xFFF43F5E) else Color(0xEBFFFFFF),
+                                                modifier = Modifier.size(heartSize)
+                                            )
+                                        }
+                                        IconButton(onClick = onOpenLyrics, modifier = Modifier.size(pillBtnSize)) {
+                                            Icon(
+                                                FullLyricsNoteIcon,
+                                                "Lirik Penuh",
+                                                tint = Color(0xEBFFFFFF),
+                                                modifier = Modifier.size(iconSize)
+                                            )
+                                        }
+                                        IconButton(onClick = {
+                                            showQualityMenu = false
+                                            showMoreModal = true
+                                        }, modifier = Modifier.size(pillBtnSize)) {
+                                            Icon(MoreHorizIcon, "Opsi pemutar", tint = Color(0xEBFFFFFF), modifier = Modifier.size(iconSize))
+                                        }
                                     }
-                            )
+                                }
+                            }
                         }
-                    }
-                }
 
-                Spacer(Modifier.height(10.dp))
+                        val renderSeekBar: @Composable (Boolean) -> Unit = { landscape ->
+                            val barH = if (landscape) 22.dp else 26.dp
+                            val thumbDp = if (landscape) 5.2.dp else 5.8.dp
+                            val haloDp = if (landscape) 11.dp else 12.5.dp
+                            val timeFont = if (landscape) 10.5.sp else 11.5.sp
 
-                // Baris bawah: Radio | Unduh | Equalizer
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    PlayerPillButton(TidoIcons.Radio, "Radio", Modifier.weight(1f), onStartRadio)
-                    PlayerPillButton(DownloadIcon, "Unduh", Modifier.weight(1f)) {
-                        onDownload?.invoke()
-                    }
-                    if (onOpenPeq != null) {
-                        PlayerPillButton(PeqIcons.Equalizer, "Equalizer", Modifier.weight(1f), onOpenPeq)
-                    }
-                }
+                            Box(
+                                modifier = Modifier.fillMaxWidth().height(barH),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Spacer(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(barH)
+                                        .drawBehind {
+                                            val trackH = 3.8.dp.toPx()
+                                            val y = (size.height - trackH) / 2f
+                                            val thumbR = thumbDp.toPx()
+                                            val activeW = (size.width * sliderVal).coerceIn(0f, size.width)
+                                            val tx = activeW.coerceIn(thumbR + 0.8.dp.toPx(), size.width - thumbR - 0.8.dp.toPx())
+                                            val ty = size.height / 2f
 
+                                            drawRoundRect(
+                                                color = Color(0x29FFFFFF),
+                                                topLeft = Offset(0f, y),
+                                                size = androidx.compose.ui.geometry.Size(size.width, trackH),
+                                                cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH, trackH)
+                                            )
+                                            if (activeW > 1f) {
+                                                drawRoundRect(
+                                                    brush = Brush.horizontalGradient(
+                                                        colors = listOf(accent.copy(alpha = 0.56f), accentCore),
+                                                        startX = 0f,
+                                                        endX = activeW
+                                                    ),
+                                                    topLeft = Offset(0f, y),
+                                                    size = androidx.compose.ui.geometry.Size(activeW, trackH),
+                                                    cornerRadius = androidx.compose.ui.geometry.CornerRadius(trackH, trackH)
+                                                )
+                                            }
+                                            val haloR = haloDp.toPx()
+                                            drawCircle(
+                                                brush = Brush.radialGradient(
+                                                    0.00f to accentGlow.copy(alpha = 0.55f),
+                                                    0.48f to accentGlow.copy(alpha = 0.44f),
+                                                    0.72f to accentGlow.copy(alpha = 0.14f),
+                                                    1.00f to Color.Transparent,
+                                                    center = Offset(tx, ty),
+                                                    radius = haloR
+                                                ),
+                                                radius = haloR,
+                                                center = Offset(tx, ty)
+                                            )
+                                            drawCircle(Color.White, radius = thumbR, center = Offset(tx, ty))
+                                            drawCircle(
+                                                color = accentCore.copy(alpha = 0.85f),
+                                                radius = thumbR,
+                                                center = Offset(tx, ty),
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.2.dp.toPx())
+                                            )
+                                        }
+                                )
+                                Slider(
+                                    value = sliderVal,
+                                    onValueChange = { dragging = true; dragPos = it },
+                                    onValueChangeFinished = { onSeek((dragPos * dur).toLong()); dragging = false },
+                                    colors = SliderDefaults.colors(
+                                        thumbColor = Color.Transparent,
+                                        activeTrackColor = Color.Transparent,
+                                        inactiveTrackColor = Color.Transparent
+                                    ),
+                                    modifier = Modifier.fillMaxWidth().alpha(0f)
+                                )
+                            }
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text(formatDurationMs(if (dragging) (dragPos * dur).toLong() else pos), fontSize = timeFont, color = TidoColors.TextMuted)
+                                Text(formatDurationMs(dur), fontSize = timeFont, color = TidoColors.TextMuted)
+                            }
+                        }
+
+                        val renderTransport: @Composable (Boolean, Boolean) -> Unit = { landscape, compact ->
+                            val modeW = if (!landscape) 48.dp else if (compact) 28.dp else 34.dp
+                            val modeH = if (!landscape) 52.dp else if (compact) 34.dp else 40.dp
+                            val modeIcon = if (!landscape) 20.dp else if (compact) 15.dp else 18.dp
+                            val skipBtn = if (!landscape) 46.dp else if (compact) 28.dp else 34.dp
+                            val skipIcon = if (!landscape) 24.dp else if (compact) 17.dp else 20.dp
+                            val playOuter = if (!landscape) 78.dp else if (compact) 48.dp else 58.dp
+                            val ringDp = if (!landscape) 32.dp else if (compact) 19.5.dp else 23.dp
+                            val shadowOffDp = if (!landscape) 5.dp else 3.dp
+                            val shadowPadDp = if (!landscape) 8.dp else if (compact) 4.dp else 5.dp
+                            val haloPadDp = if (!landscape) 10.dp else if (compact) 6.dp else 7.dp
+                            val glowStrokeDp = if (!landscape) 3.2.dp else if (compact) 2.4.dp else 2.6.dp
+                            val coreStrokeDp = if (!landscape) 2.0.dp else if (compact) 1.6.dp else 1.8.dp
+                            val playTap = if (!landscape) 64.dp else if (compact) 42.dp else 48.dp
+                            val playIcon = if (!landscape) 26.dp else if (compact) 18.dp else 21.dp
+                            val spinSize = if (!landscape) 24.dp else if (compact) 18.dp else 20.dp
+                            val dotSize = if (!landscape) 4.5.dp else if (compact) 3.5.dp else 4.dp
+                            val dotPadBottom = if (!landscape) 2.dp else 1.dp
+                            val dotGlowDp = if (!landscape) 6.5.dp else if (compact) 5.5.dp else 6.dp
+                            val dotCoreDp = if (!landscape) 2.2.dp else if (compact) 1.8.dp else 2.dp
+                            val oneFont = if (!landscape) 8.sp else if (compact) 6.5.sp else 7.sp
+                            val rowMod = if (landscape) Modifier else Modifier.fillMaxWidth()
+                            val rowArr = if (!landscape) Arrangement.SpaceEvenly else if (compact) Arrangement.spacedBy(2.dp) else Arrangement.spacedBy(4.dp)
+
+                            Row(
+                                modifier = rowMod,
+                                horizontalArrangement = rowArr,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier.size(width = modeW, height = modeH),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (landscape) {
+                                        Box(
+                                            modifier = Modifier.size(modeW).clip(CircleShape).clickable(onClick = onToggleShuffle),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                TidoIcons.Shuffle,
+                                                "Acak",
+                                                tint = if (state.shuffle) accentCore else Color(0x9ECBD5E1),
+                                                modifier = Modifier.size(modeIcon)
+                                            )
+                                        }
+                                    } else {
+                                        IconButton(onClick = onToggleShuffle) {
+                                            Icon(
+                                                TidoIcons.Shuffle,
+                                                "Acak",
+                                                tint = if (state.shuffle) accentCore else Color(0x9ECBD5E1),
+                                                modifier = Modifier.size(modeIcon)
+                                            )
+                                        }
+                                    }
+                                    if (state.shuffle) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = dotPadBottom)
+                                                .size(dotSize)
+                                                .drawBehind {
+                                                    drawCircle(
+                                                        brush = Brush.radialGradient(
+                                                            0.00f to accentGlow.copy(alpha = 0.48f),
+                                                            0.46f to accentGlow.copy(alpha = 0.16f),
+                                                            1.00f to Color.Transparent,
+                                                            radius = dotGlowDp.toPx()
+                                                        ),
+                                                        radius = dotGlowDp.toPx()
+                                                    )
+                                                    drawCircle(color = accentCore, radius = dotCoreDp.toPx())
+                                                }
+                                        )
+                                    }
+                                }
+                                if (landscape) {
+                                    Box(
+                                        modifier = Modifier.size(skipBtn).clip(CircleShape).clickable(onClick = onPrev),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(TidoIcons.SkipPrev, "Sebelumnya", tint = Color(0xF0F1F5F9), modifier = Modifier.size(skipIcon))
+                                    }
+                                } else {
+                                    IconButton(onClick = onPrev, modifier = Modifier.size(skipBtn)) {
+                                        Icon(TidoIcons.SkipPrev, "Sebelumnya", tint = Color(0xF0F1F5F9), modifier = Modifier.size(skipIcon))
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(playOuter)
+                                        .drawBehind {
+                                            val ringR = ringDp.toPx()
+                                            val shadowCenter = Offset(center.x, center.y + shadowOffDp.toPx())
+                                            val shadowR = ringR + shadowPadDp.toPx()
+                                            drawCircle(
+                                                brush = Brush.radialGradient(
+                                                    0.00f to Color.Black.copy(alpha = 0.18f),
+                                                    0.55f to Color.Black.copy(alpha = 0.10f),
+                                                    1.00f to Color.Transparent,
+                                                    center = shadowCenter,
+                                                    radius = shadowR
+                                                ),
+                                                radius = shadowR,
+                                                center = shadowCenter
+                                            )
+                                            val outerR = ringR + haloPadDp.toPx()
+                                            val ringRatio = (ringR / outerR).coerceIn(0.1f, 0.9f)
+                                            val rem = 1f - ringRatio
+                                            drawCircle(
+                                                brush = Brush.radialGradient(
+                                                    0.00f to Color.Transparent,
+                                                    (ringRatio - 0.02f).coerceAtLeast(0f) to Color.Transparent,
+                                                    ringRatio to accentGlow.copy(alpha = 0.34f),
+                                                    ringRatio + rem * 0.30f to accentGlow.copy(alpha = 0.13f),
+                                                    ringRatio + rem * 0.65f to accentGlow.copy(alpha = 0.03f),
+                                                    1.00f to Color.Transparent,
+                                                    center = center,
+                                                    radius = outerR
+                                                ),
+                                                radius = outerR,
+                                                center = center
+                                            )
+                                            val fillCenter = Offset(center.x, center.y + ringR * 0.44f)
+                                            drawCircle(
+                                                brush = Brush.radialGradient(
+                                                    0.00f to accent.copy(alpha = 0.14f),
+                                                    0.55f to Color(0xA6141922),
+                                                    1.00f to Color(0xC20B0E14),
+                                                    center = fillCenter,
+                                                    radius = ringR * 1.45f
+                                                ),
+                                                radius = ringR,
+                                                center = center
+                                            )
+                                            drawCircle(
+                                                brush = Brush.radialGradient(
+                                                    0.00f to Color.Transparent,
+                                                    0.78f to Color.Transparent,
+                                                    0.94f to accentCore.copy(alpha = 0.08f),
+                                                    1.00f to accentCore.copy(alpha = 0.18f),
+                                                    center = center,
+                                                    radius = ringR
+                                                ),
+                                                radius = ringR,
+                                                center = center
+                                            )
+                                            drawCircle(
+                                                color = accentGlow.copy(alpha = 0.12f),
+                                                radius = ringR,
+                                                center = center,
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = glowStrokeDp.toPx())
+                                            )
+                                            drawCircle(
+                                                color = accentCore,
+                                                radius = ringR,
+                                                center = center,
+                                                style = androidx.compose.ui.graphics.drawscope.Stroke(width = coreStrokeDp.toPx())
+                                            )
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(playTap)
+                                            .clip(CircleShape)
+                                            .clickable(onClick = onTogglePlay),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (state.isBuffering) {
+                                            CircularProgressIndicator(color = Color.White, strokeWidth = if (compact) 2.2.dp else 2.6.dp, modifier = Modifier.size(spinSize))
+                                        } else {
+                                            Icon(if (state.isPlaying) TidoIcons.Pause else TidoIcons.Play, "Putar/Jeda", tint = Color.White, modifier = Modifier.size(playIcon))
+                                        }
+                                    }
+                                }
+                                if (landscape) {
+                                    Box(
+                                        modifier = Modifier.size(skipBtn).clip(CircleShape).clickable(onClick = onNext),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(TidoIcons.SkipNext, "Berikutnya", tint = Color(0xF0F1F5F9), modifier = Modifier.size(skipIcon))
+                                    }
+                                } else {
+                                    IconButton(onClick = onNext, modifier = Modifier.size(skipBtn)) {
+                                        Icon(TidoIcons.SkipNext, "Berikutnya", tint = Color(0xF0F1F5F9), modifier = Modifier.size(skipIcon))
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier.size(width = modeW, height = modeH),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val isRadioMode = state.radioActive || state.repeatMode == RepeatMode.RADIO
+                                    val repeatActive = state.radioActive || state.repeatMode != RepeatMode.OFF
+                                    val loopDesc = when {
+                                        state.radioActive -> "Radio aktif — ketuk untuk matikan Radio & aktifkan Loop"
+                                        state.repeatMode == RepeatMode.ALL -> "Loop: Semua"
+                                        state.repeatMode == RepeatMode.ONE -> "Loop: 1 lagu"
+                                        state.repeatMode == RepeatMode.RADIO -> "Autoplay Radio"
+                                        else -> "Loop: Mati"
+                                    }
+                                    Box(contentAlignment = Alignment.Center) {
+                                        if (landscape) {
+                                            Box(
+                                                modifier = Modifier.size(modeW).clip(CircleShape).clickable(onClick = onCycleRepeat),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    if (isRadioMode) ArrowRightIcon else TidoIcons.Repeat,
+                                                    loopDesc,
+                                                    tint = if (repeatActive) accentCore else Color(0x9ECBD5E1),
+                                                    modifier = Modifier.size(modeIcon)
+                                                )
+                                            }
+                                        } else {
+                                            IconButton(onClick = onCycleRepeat) {
+                                                Icon(
+                                                    if (isRadioMode) ArrowRightIcon else TidoIcons.Repeat,
+                                                    loopDesc,
+                                                    tint = if (repeatActive) accentCore else Color(0x9ECBD5E1),
+                                                    modifier = Modifier.size(modeIcon)
+                                                )
+                                            }
+                                        }
+                                        if (!state.radioActive && state.repeatMode == RepeatMode.ONE) {
+                                            Text("1", fontSize = oneFont, fontWeight = FontWeight.ExtraBold, color = accentCore)
+                                        }
+                                    }
+                                    if (repeatActive) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(bottom = dotPadBottom)
+                                                .size(dotSize)
+                                                .drawBehind {
+                                                    drawCircle(
+                                                        brush = Brush.radialGradient(
+                                                            0.00f to accentGlow.copy(alpha = 0.48f),
+                                                            0.46f to accentGlow.copy(alpha = 0.16f),
+                                                            1.00f to Color.Transparent,
+                                                            radius = dotGlowDp.toPx()
+                                                        ),
+                                                        radius = dotGlowDp.toPx()
+                                                    )
+                                                    drawCircle(color = accentCore, radius = dotCoreDp.toPx())
+                                                }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        val renderActionPills: @Composable (Boolean, Boolean) -> Unit = { landscape, compact ->
+                            val pillH = if (!landscape) 38.dp else if (compact) 30.dp else 34.dp
+                            val pillHPad = if (!landscape) 10.dp else if (compact) 7.dp else 10.dp
+                            val pillIconSize = if (!landscape) 15.dp else if (compact) 12.dp else 13.dp
+                            val pillIconGap = if (!landscape) 6.dp else if (compact) 3.5.dp else 5.dp
+                            val pillFontSize = if (!landscape) 12.sp else if (compact) 10.sp else 11.5.sp
+                            val pillGap = if (!landscape) 10.dp else if (compact) 4.dp else 6.dp
+
+                            Row(
+                                modifier = if (landscape) Modifier else Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                                horizontalArrangement = Arrangement.spacedBy(pillGap),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                val pMod = if (landscape) Modifier else Modifier.weight(1f)
+                                PlayerPillButton(
+                                    icon = TidoIcons.Radio,
+                                    label = "Radio",
+                                    modifier = pMod,
+                                    height = pillH,
+                                    horizontalPadding = pillHPad,
+                                    iconSize = pillIconSize,
+                                    iconSpacing = pillIconGap,
+                                    fontSize = pillFontSize,
+                                    onClick = onStartRadio
+                                )
+                                PlayerPillButton(
+                                    icon = DownloadIcon,
+                                    label = "Unduh",
+                                    modifier = pMod,
+                                    height = pillH,
+                                    horizontalPadding = pillHPad,
+                                    iconSize = pillIconSize,
+                                    iconSpacing = pillIconGap,
+                                    fontSize = pillFontSize,
+                                    onClick = { onDownload?.invoke() }
+                                )
+                                if (onOpenPeq != null) {
+                                    PlayerPillButton(
+                                        icon = PeqIcons.Equalizer,
+                                        label = "Equalizer",
+                                        modifier = pMod,
+                                        height = pillH,
+                                        horizontalPadding = pillHPad,
+                                        iconSize = pillIconSize,
+                                        iconSpacing = pillIconGap,
+                                        fontSize = pillFontSize,
+                                        onClick = onOpenPeq
+                                    )
+                                }
+                            }
+                        }
+
+                        if (isLandscape) {
+                            BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                                val paneW = maxWidth
+                                val paneH = maxHeight
+                                val colGap = when {
+                                    paneW >= 820.dp -> 28.dp
+                                    paneW >= 680.dp -> 20.dp
+                                    else -> 12.dp
+                                }
+                                val coverByH = (paneH - 12.dp) * 0.84f
+                                val coverByW = paneW * if (paneW < 640.dp) 0.225f else 0.265f
+                                val coverTarget = (if (coverByH < coverByW) coverByH else coverByW)
+                                    .coerceIn(124.dp, 300.dp)
+                                val artSlotW = (coverTarget / 0.70f).coerceAtMost(paneW * 0.39f)
+                                val actualCoverSize = run {
+                                    val mw = artSlotW * 0.70f
+                                    val mh = paneH * 0.84f
+                                    if (mw < mh) mw else mh
+                                }
+                                val rightColW = (paneW - artSlotW - colGap).coerceAtLeast(240.dp).coerceAtMost(620.dp)
+                                val isCompactBottom = rightColW < 468.dp
+                                val minInfoH = if (isCompactBottom) 188.dp else 214.dp
+                                val infoTargetH = actualCoverSize.coerceAtLeast(minInfoH).coerceAtMost(paneH)
+
+                                Row(
+                                    modifier = Modifier.fillMaxSize(),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    VinylCoverStack(
+                                        modifier = Modifier.size(width = artSlotW, height = paneH),
+                                        accentColor = accent,
+                                        coverContent = coverContent
+                                    )
+                                    Spacer(Modifier.width(colGap))
+                                    Column(
+                                        modifier = Modifier.size(width = rightColW, height = infoTargetH),
+                                        verticalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            renderMetaAndPill(true, isCompactBottom)
+                                            if (!state.errorMessage.isNullOrBlank()) {
+                                                Text(
+                                                    state.errorMessage,
+                                                    color = Color(0xFFFCA5A5),
+                                                    fontSize = 11.sp,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(top = 2.dp)
+                                                )
+                                            }
+                                        }
+                                        FpLyricsVizStrip(
+                                            visible = visible,
+                                            stripMode = stripMode,
+                                            isPlaying = state.isPlaying,
+                                            currentTrackId = track.id,
+                                            lyrics = lyrics,
+                                            lyricsLoading = lyricsLoading,
+                                            posMs = pos,
+                                            accentColor = accent,
+                                            softColor = accentSoft,
+                                            onOpenLyrics = onOpenLyrics,
+                                            compact = true,
+                                            modifier = Modifier.fillMaxWidth().weight(1f).heightIn(min = 34.dp, max = 82.dp)
+                                        )
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            renderSeekBar(true)
+                                            Spacer(Modifier.height(if (isCompactBottom) 2.dp else 4.dp))
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                renderTransport(true, isCompactBottom)
+                                                renderActionPills(true, isCompactBottom)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else {
+                            Column(
+                                modifier = Modifier.fillMaxSize(),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Spacer(Modifier.weight(0.32f))
+                                VinylCoverStack(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1.08f),
+                                    accentColor = accent,
+                                    coverContent = coverContent
+                                )
+                                Spacer(Modifier.weight(0.28f))
+                                renderMetaAndPill(false, false)
+                                if (!state.errorMessage.isNullOrBlank()) {
+                                    Text(state.errorMessage, color = Color(0xFFFCA5A5), fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
+                                }
+                                Spacer(Modifier.height(10.dp))
+                                FpLyricsVizStrip(
+                                    visible = visible,
+                                    stripMode = stripMode,
+                                    isPlaying = state.isPlaying,
+                                    currentTrackId = track.id,
+                                    lyrics = lyrics,
+                                    lyricsLoading = lyricsLoading,
+                                    posMs = pos,
+                                    accentColor = accent,
+                                    softColor = accentSoft,
+                                    onOpenLyrics = onOpenLyrics,
+                                    modifier = Modifier.fillMaxWidth().height(90.dp)
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                renderSeekBar(false)
+                                Spacer(Modifier.height(10.dp))
+                                renderTransport(false, false)
+                                Spacer(Modifier.height(10.dp))
+                                renderActionPills(false, false)
+                            }
                         }
                     } else {
                         FpQueuePage(
@@ -2206,7 +2463,7 @@ fun FullPlayerOverlay(
 
                 // Indikator 2 titik bawah tersinkron dengan HorizontalPager (Pemutar / Daftar Putar)
                 Row(
-                    modifier = Modifier.padding(top = 4.dp, bottom = 10.dp),
+                    modifier = Modifier.padding(top = if (isLandscape) 2.dp else 4.dp, bottom = if (isLandscape) 4.dp else 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -2313,7 +2570,8 @@ private fun FpLyricsVizStrip(
     accentColor: Color,
     softColor: Color,
     onOpenLyrics: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
 ) {
     if (stripMode == "viz") {
         FpSpectrumVisualizer(
@@ -2352,14 +2610,14 @@ private fun FpLyricsVizStrip(
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides dir) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp)
+                modifier = Modifier.fillMaxWidth().padding(vertical = if (compact) 1.dp else 2.dp),
+                verticalArrangement = Arrangement.spacedBy(if (compact) 2.dp else 5.dp)
             ) {
                 when {
                     (lyricsLoading && validLyrics == null) || staleTrack -> {
                         Text(
                             "Memuat lirik...",
-                            fontSize = 13.5.sp,
+                            fontSize = if (compact) 12.5.sp else 13.5.sp,
                             color = Color.White.copy(alpha = 0.45f),
                             maxLines = 1
                         )
@@ -2376,8 +2634,8 @@ private fun FpLyricsVizStrip(
                                     isRtl = dir == LayoutDirection.Rtl,
                                     dimColor = Color.White.copy(alpha = 0.44f),
                                     fullColor = Color.White,
-                                    fontSize = 15.sp,
-                                    lineHeight = 20.sp,
+                                    fontSize = if (compact) 13.5.sp else 15.sp,
+                                    lineHeight = if (compact) 17.sp else 20.sp,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
@@ -2386,7 +2644,8 @@ private fun FpLyricsVizStrip(
                             } else {
                                 Text(
                                     cur.text,
-                                    fontSize = 15.sp,
+                                    fontSize = if (compact) 13.5.sp else 15.sp,
+                                    lineHeight = if (compact) 17.sp else TextUnit.Unspecified,
                                     fontWeight = FontWeight.Bold,
                                     color = Color.White,
                                     maxLines = 1,
@@ -2396,35 +2655,38 @@ private fun FpLyricsVizStrip(
                             lines.getOrNull(activeIdx + 1)?.let {
                                 Text(
                                     it.text,
-                                    fontSize = 13.5.sp,
-                                    color = Color.White.copy(alpha = 0.48f),
+                                    fontSize = if (compact) 11.5.sp else 13.5.sp,
+                                    lineHeight = if (compact) 15.sp else TextUnit.Unspecified,
+                                    color = Color.White.copy(alpha = if (compact) 0.44f else 0.48f),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            lines.getOrNull(activeIdx + 2)?.let {
-                                Text(
-                                    it.text,
-                                    fontSize = 13.5.sp,
-                                    color = Color.White.copy(alpha = 0.30f),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                            if (!compact) {
+                                lines.getOrNull(activeIdx + 2)?.let {
+                                    Text(
+                                        it.text,
+                                        fontSize = 13.5.sp,
+                                        color = Color.White.copy(alpha = 0.30f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         } else {
                             Text(
                                 "♪  Intro",
-                                fontSize = 13.5.sp,
+                                fontSize = if (compact) 12.5.sp else 13.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = Color.White.copy(alpha = 0.42f),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
-                            lines.take(2).forEachIndexed { idx, ln ->
-                                val a = if (idx == 0) 0.58f else 0.36f
+                            lines.take(if (compact) 1 else 2).forEachIndexed { idx, ln ->
+                                val a = if (idx == 0) (if (compact) 0.48f else 0.58f) else 0.36f
                                 Text(
                                     ln.text,
-                                    fontSize = 13.5.sp,
+                                    fontSize = if (compact) 11.5.sp else 13.5.sp,
                                     color = Color.White.copy(alpha = a),
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
@@ -2433,11 +2695,11 @@ private fun FpLyricsVizStrip(
                         }
                     }
                     plainLines.isNotEmpty() -> {
-                        plainLines.take(3).forEachIndexed { idx, txt ->
-                            val a = when (idx) { 0 -> 0.85f; 1 -> 0.48f; else -> 0.30f }
+                        plainLines.take(if (compact) 2 else 3).forEachIndexed { idx, txt ->
+                            val a = when (idx) { 0 -> 0.85f; 1 -> if (compact) 0.44f else 0.48f; else -> 0.30f }
                             Text(
                                 txt,
-                                fontSize = if (idx == 0) 14.5.sp else 13.5.sp,
+                                fontSize = if (idx == 0) (if (compact) 13.sp else 14.5.sp) else (if (compact) 11.5.sp else 13.5.sp),
                                 fontWeight = if (idx == 0) FontWeight.SemiBold else FontWeight.Normal,
                                 color = Color.White.copy(alpha = a),
                                 maxLines = 1,
@@ -2448,7 +2710,7 @@ private fun FpLyricsVizStrip(
                     else -> {
                         Text(
                             "Ketuk untuk membuka lirik",
-                            fontSize = 13.sp,
+                            fontSize = if (compact) 12.sp else 13.sp,
                             color = Color.White.copy(alpha = 0.38f),
                             maxLines = 1
                         )
@@ -2963,11 +3225,16 @@ private fun PlayerPillButton(
     icon: ImageVector,
     label: String,
     modifier: Modifier = Modifier,
+    height: Dp = 38.dp,
+    horizontalPadding: Dp = 10.dp,
+    iconSize: Dp = 15.dp,
+    iconSpacing: Dp = 6.dp,
+    fontSize: TextUnit = 12.sp,
     onClick: () -> Unit
 ) {
     Row(
         modifier = modifier
-            .height(38.dp)
+            .height(height)
             .tidoDropShadow(alpha = 0.22f, blurRadius = 6.dp, offsetY = 3.dp, spread = (-1).dp)
             .tidoDropShadow(alpha = 0.12f, blurRadius = 2.5.dp, offsetY = 1.5.dp)
             .clip(RoundedCornerShape(999.dp))
@@ -2982,13 +3249,13 @@ private fun PlayerPillButton(
                 RoundedCornerShape(999.dp)
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = horizontalPadding),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(icon, label, tint = Color(0xF0F1F5F9), modifier = Modifier.size(15.dp))
-        Spacer(Modifier.width(6.dp))
-        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xF0F1F5F9), maxLines = 1)
+        Icon(icon, label, tint = Color(0xF0F1F5F9), modifier = Modifier.size(iconSize))
+        Spacer(Modifier.width(iconSpacing))
+        Text(label, fontSize = fontSize, fontWeight = FontWeight.SemiBold, color = Color(0xF0F1F5F9), maxLines = 1, softWrap = false)
     }
 }
 
