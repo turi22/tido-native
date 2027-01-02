@@ -90,6 +90,12 @@ class MainActivity : AppCompatActivity() {
     private val userState = mutableStateOf<UserProfile?>(null)
     private val loggedInState = mutableStateOf<Boolean?>(null)
 
+    private val storageLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        id.thuhri.tido.DownloadService.onLegacyStoragePermissionResult(this, granted)
+    }
+
     private val notifLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { }
@@ -112,6 +118,44 @@ class MainActivity : AppCompatActivity() {
         }
 
         api = TidoApiClient(this)
+        id.thuhri.tido.DownloadService.sharedApi = api
+        id.thuhri.tido.DownloadService.ownerHash = this.hashCode()
+        id.thuhri.tido.DownloadService.onQuotaListener = { unl, rem, lim ->
+            runOnUiThread {
+                val cur = userState.value
+                if (cur != null) {
+                    userState.value = cur.copy(
+                        unlimited = unl,
+                        remaining = if (unl) null else rem,
+                        dailyLimit = if (unl) null else (lim ?: cur.dailyLimit)
+                    )
+                }
+            }
+        }
+        id.thuhri.tido.DownloadService.onToastListener = { msg ->
+            runOnUiThread {
+                android.widget.Toast.makeText(this@MainActivity, msg, android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+        id.thuhri.tido.DownloadService.onUnauthorizedListener = {
+            runOnUiThread {
+                loggedInState.value = false
+                userState.value = null
+            }
+        }
+        id.thuhri.tido.DownloadService.onRequestLegacyStorage = {
+            runOnUiThread {
+                storageLauncher.launch(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+            }
+        }
+        id.thuhri.tido.DownloadService.onRequestNotifPermission = {
+            runOnUiThread {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    notifLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+        }
+        id.thuhri.tido.DownloadService.refreshPermissionStates(this)
         credStore = CredentialStore(this)
 
         val imageLoader = ImageLoader.Builder(this)
@@ -271,6 +315,11 @@ class MainActivity : AppCompatActivity() {
                 is ApiResult.Error -> Toast.makeText(this@MainActivity, r.message, Toast.LENGTH_SHORT).show()
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        id.thuhri.tido.DownloadService.refreshPermissionStates(this)
     }
 }
 
@@ -768,6 +817,13 @@ private fun TidoAppRoot(
             if (showFullPlayer && pState.currentTrack != null) loadLyrics(force = false)
         }
 
+        val dlCtx = androidx.compose.ui.platform.LocalContext.current
+        LaunchedEffect(user != null) {
+            if (user != null) {
+                id.thuhri.tido.DownloadService.maybePromptBatteryOnce(dlCtx)
+            }
+        }
+
         FullPlayerOverlay(
             visible = showFullPlayer,
             state = pState,
@@ -840,6 +896,20 @@ private fun TidoAppRoot(
                             is ApiResult.Error -> onToast(r.message)
                             is ApiResult.Unauthorized -> onLogout()
                         }
+                    }
+                }
+            },
+            onDownload = {
+                val curTrack = pState.currentTrack
+                if (curTrack != null) {
+                    if (user?.allowDownload == false) {
+                        onToast("Anda tidak diijinkan untuk mendownload. Hubungi admin untuk akses download.")
+                    } else {
+                        id.thuhri.tido.DownloadService.requestDownloadWithChecks(
+                            ctx = dlCtx,
+                            track = curTrack,
+                            quality = pState.selectedQuality.apiValue
+                        )
                     }
                 }
             },
@@ -925,12 +995,21 @@ private fun TidoAppRoot(
         }
 
         SheetOverlay(visible = showAccountSheet, onDismiss = { showAccountSheet = false }) {
+            val sheetCtx = androidx.compose.ui.platform.LocalContext.current
             AccountSheetContent(
                 user = user,
                 solidLite = solidLite,
                 onToggleSolidLite = { v ->
                     solidLite = v
                     onSolidLiteChanged(v)
+                },
+                ignoringBatteryOpt = id.thuhri.tido.DownloadService.ignoringBatteryOptState.value,
+                onRequestIgnoreBatteryOpt = {
+                    id.thuhri.tido.DownloadService.openBatteryOptPrompt(sheetCtx)
+                },
+                notifGranted = id.thuhri.tido.DownloadService.notifGrantedState.value,
+                onRequestNotifPermission = {
+                    id.thuhri.tido.DownloadService.openNotifPermission(sheetCtx)
                 },
                 onOpenDiscordLogin = {
                     showAccountSheet = false

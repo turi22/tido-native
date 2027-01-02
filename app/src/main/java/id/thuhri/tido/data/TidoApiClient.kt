@@ -250,6 +250,62 @@ class TidoApiClient(context: Context) {
         }
     }
 
+    suspend fun prepareDownload(track: TrackItem, quality: String): ApiResult<DownloadPrepareData> =
+        withContext(Dispatchers.IO) {
+            val meta = JSONObject().apply {
+                put("id", track.id)
+                put("title", track.title)
+                put("artist", track.artist)
+                put("artist_id", track.artistId)
+                put("album", track.album)
+                put("album_id", track.albumId)
+                put("duration", track.durationSec)
+                put("cover", track.cover)
+            }
+            val body = JSONObject().apply {
+                put("quality", quality)
+                put("meta", meta)
+            }
+            val encodedId = URLEncoder.encode(track.id, "UTF-8")
+            when (val r = execJson("POST", "/api/web/download/$encodedId", body)) {
+                is ApiResult.Success -> {
+                    val o = r.data
+                    val tagsObj = o.optJSONObject("tags") ?: JSONObject()
+                    val tags = HashMap<String, String>()
+                    val keys = tagsObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val v = tagsObj.opt(k)
+                        if (v != null && v != JSONObject.NULL) {
+                            val str = v.toString().trim()
+                            if (str.isNotEmpty()) tags[k] = str
+                        }
+                    }
+                    val unlimited = o.optBoolean("unlimited", false)
+                    val rem = if (unlimited || o.isNull("remaining")) null else o.optInt("remaining", 0).coerceAtLeast(0)
+                    val lim = if (unlimited || o.isNull("daily_limit")) null else o.optInt("daily_limit", 0).coerceAtLeast(0)
+                    ApiResult.Success(
+                        DownloadPrepareData(
+                            trackId = o.optString("track_id", track.id),
+                            url = o.optString("url", "").trim(),
+                            isDash = o.optBoolean("is_dash", false),
+                            manifestXml = o.optString("manifest_xml", ""),
+                            isAac = o.optBoolean("is_aac", false),
+                            audioQuality = o.optString("audio_quality", "LOSSLESS"),
+                            bitDepth = o.optInt("bit_depth", 16),
+                            sampleRate = o.optInt("sample_rate", 44100),
+                            tags = tags,
+                            unlimited = unlimited,
+                            remaining = rem,
+                            dailyLimit = lim
+                        )
+                    )
+                }
+                is ApiResult.Unauthorized -> r
+                is ApiResult.Error -> r
+            }
+        }
+
     suspend fun fetchStream(trackId: String, quality: String, forceRefresh: Boolean = false): ApiResult<StreamData> =
         withContext(Dispatchers.IO) {
             val body = JSONObject().apply {

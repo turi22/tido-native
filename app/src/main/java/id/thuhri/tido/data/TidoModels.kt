@@ -180,3 +180,18 @@ data class MotionPaletteData(
     val fgHex: String = "",
     val posterDataUrl: String = ""
 )
+
+data class DownloadPrepareData(
+    val trackId: String,
+    val url: String = "",
+    val isDash: Boolean = false,
+    val manifestXml: String = "",
+    val isAac: Boolean = false,
+    val audioQuality: String = "LOSSLESS",
+    val bitDepth: Int = 16,
+    val sampleRate: Int = 44100,
+    val tags: Map<String, String> = emptyMap(),
+    val unlimited: Boolean = false,
+    val remaining: Int? = null,
+    val dailyLimit: Int? = null
+)

@@ -4178,6 +4178,10 @@ fun AccountSheetContent(
     user: UserProfile?,
     solidLite: Boolean,
     onToggleSolidLite: (Boolean) -> Unit,
+    ignoringBatteryOpt: Boolean = true,
+    onRequestIgnoreBatteryOpt: () -> Unit = {},
+    notifGranted: Boolean = true,
+    onRequestNotifPermission: () -> Unit = {},
     onOpenDiscordLogin: () -> Unit,
     onLogout: () -> Unit,
     onClose: () -> Unit
@@ -4215,6 +4219,54 @@ fun AccountSheetContent(
                 Text("Otomatis aktif di perangkat entry-level (Helio G88)", fontSize = 11.5.sp, color = TidoColors.TextMuted)
             }
             Switch(checked = solidLite, onCheckedChange = onToggleSolidLite, colors = SwitchDefaults.colors(checkedTrackColor = TidoColors.AccentDefault))
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (ignoringBatteryOpt) Color(0x1422C55E) else Color(0x1CF59E0B))
+                .border(
+                    1.dp,
+                    if (ignoringBatteryOpt) Color(0x4022C55E) else Color(0x55F59E0B),
+                    RoundedCornerShape(14.dp)
+                )
+                .clickable(onClick = onRequestIgnoreBatteryOpt)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Aktif di Background (Baterai)", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                Text(
+                    if (ignoringBatteryOpt) "Tanpa batasan — musik & unduhan aman di background"
+                    else "Dibatasi Android — ketuk untuk mengizinkan",
+                    fontSize = 11.5.sp,
+                    color = if (ignoringBatteryOpt) Color(0xFF86EFAC) else Color(0xFFFCD34D)
+                )
+            }
+            Text(
+                if (ignoringBatteryOpt) "AKTIF" else "IZINKAN",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (ignoringBatteryOpt) Color(0xFF86EFAC) else Color(0xFFFCD34D)
+            )
+        }
+        if (!notifGranted) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Color(0x1C38BDF8))
+                    .border(1.dp, Color(0x5538BDF8), RoundedCornerShape(14.dp))
+                    .clickable(onClick = onRequestNotifPermission)
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Izin Notifikasi", fontSize = 13.5.sp, fontWeight = FontWeight.Bold, color = Color.White)
+                    Text("Diperlukan untuk kontrol musik & progres unduhan", fontSize = 11.5.sp, color = Color(0xFFBAE6FD))
+                }
+                Text("AKTIFKAN", fontSize = 11.sp, fontWeight = FontWeight.ExtraBold, color = Color(0xFFBAE6FD))
+            }
         }
         Button(
             onClick = onOpenDiscordLogin,
