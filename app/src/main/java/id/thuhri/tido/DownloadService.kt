@@ -17,12 +17,33 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import id.thuhri.tido.data.ApiResult
@@ -45,12 +66,73 @@ import kotlinx.coroutines.sync.withPermit
 import okhttp3.CookieJar
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+
+data class DownloadPillState(
+    val visible: Boolean = false,
+    val text: String = "",
+    val progress: Int = -1,
+    val isDone: Boolean = false,
+    val isError: Boolean = false
+)
+
+@Composable
+fun DownloadProgressPill(pill: DownloadPillState) {
+    val shape = RoundedCornerShape(999.dp)
+    val bgColor = when {
+        pill.isError -> Color(0xEB261418)
+        pill.isDone -> Color(0xEB13211B)
+        else -> Color(0xEB11141C)
+    }
+    val borderColor = when {
+        pill.isError -> Color(0x88F87171)
+        pill.isDone -> Color(0x664ADE80)
+        else -> Color(0x36FFFFFF)
+    }
+    val barColor = when {
+        pill.isError -> Color(0xFFF87171)
+        pill.isDone -> Color(0xFF4ADE80)
+        else -> Color.White.copy(alpha = 0.80f)
+    }
+
+    Box(
+        modifier = Modifier
+            .widthIn(max = 310.dp)
+            .shadow(elevation = 10.dp, shape = shape, clip = false)
+            .clip(shape)
+            .background(bgColor)
+            .border(1.dp, borderColor, shape)
+    ) {
+        if (pill.progress in 0..99 && !pill.isError) {
+            val frac = (pill.progress / 100f).coerceIn(0f, 1f)
+            Box(modifier = Modifier.matchParentSize()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(frac)
+                        .height(2.5.dp)
+                        .align(Alignment.BottomStart)
+                        .background(barColor)
+                )
+            }
+        }
+        Text(
+            text = pill.text,
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+        )
+    }
+}
 
 class DownloadService : Service() {
 
@@ -58,6 +140,51 @@ class DownloadService : Service() {
         val track: TrackItem,
         val quality: String
     )
+
+    private class CountingOutputStream(
+        private val out: OutputStream,
+        private val expectedBytes: Long,
+        private val onProgress: (Int) -> Unit
+    ) : OutputStream() {
+        private var written = 0L
+        private var lastPct = -1
+        private var lastMs = 0L
+
+        private fun report(added: Int) {
+            if (expectedBytes <= 0L) return
+            written += added
+            val pct = ((written * 100L) / expectedBytes).toInt().coerceIn(0, 99)
+            val now = SystemClock.elapsedRealtime()
+            if (pct != lastPct && (now - lastMs >= 80L || pct >= 99 || pct == 0)) {
+                lastPct = pct
+                lastMs = now
+                onProgress(pct)
+            }
+        }
+
+        override fun write(b: Int) {
+            out.write(b)
+            report(1)
+        }
+
+        override fun write(b: ByteArray) {
+            out.write(b)
+            report(b.size)
+        }
+
+        override fun write(b: ByteArray, off: Int, len: Int) {
+            out.write(b, off, len)
+            report(len)
+        }
+
+        override fun flush() {
+            out.flush()
+        }
+
+        override fun close() {
+            out.close()
+        }
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var api: TidoApiClient
@@ -94,7 +221,7 @@ class DownloadService : Service() {
                 pendingIds.clear()
             }
             activeTask?.cancel()
-            emitToast("Unduhan dibatalkan")
+            showStatusPill("Unduhan dibatalkan", progress = -1, isError = true, autoHideMs = 2600L)
             finishForegroundAndStop()
             return START_NOT_STICKY
         }
@@ -116,7 +243,7 @@ class DownloadService : Service() {
         )
         val quality = intent?.getStringExtra(EXTRA_QUALITY).orEmpty().ifBlank { "lossless" }
 
-        startForegroundCompat(buildProgressNotification(track.title, "Menyiapkan antrean unduhan...", 0, true))
+        startForegroundCompat(buildProgressNotification(track.title, "Menyiapkan metadata & aliran audio...", 0, true))
 
         val shouldStart = synchronized(queueLock) {
             if (!pendingIds.add(track.id)) {
@@ -169,7 +296,7 @@ class DownloadService : Service() {
                 break
             } catch (e: Exception) {
                 val msg = e.message?.ifBlank { null } ?: "Gagal mengunduh lagu"
-                emitToast("${job.track.title}: $msg")
+                showStatusPill("${job.track.title}: $msg", progress = -1, isError = true, autoHideMs = 4000L)
                 postDoneNotification(job.track.title, msg, isError = true)
             } finally {
                 synchronized(queueLock) {
@@ -186,7 +313,7 @@ class DownloadService : Service() {
 
     private suspend fun runSingleDownload(job: DownloadJob) = coroutineScope {
         val tr = job.track
-        emitToast("Menyiapkan unduhan: ${tr.title}")
+        showStatusPill("Menyiapkan metadata & aliran audio...", progress = -1)
         updateProgress(tr.title, "Menyiapkan metadata & aliran audio...", 0, indeterminate = true, force = true)
 
         val prep = when (val r = api.prepareDownload(tr, job.quality)) {
@@ -217,12 +344,19 @@ class DownloadService : Service() {
                 "${tags["artist"] ?: tr.artist} - ${tags["title"] ?: tr.title}"
             )
             val savedName: String
+            val onSavePct: (Int) -> Unit = { pct ->
+                val msg = "Menyimpan ke Music/Tido... $pct%"
+                showStatusPill(msg, progress = pct)
+                updateProgress(tr.title, msg, pct, indeterminate = false)
+            }
 
             if (prep.isDash && prep.manifestXml.isNotBlank()) {
                 val parsed = FlacDashAssembler.parseDashMpd(prep.manifestXml)
                     ?: throw IllegalStateException("Manifest DASH tidak valid atau kosong")
                 val totalSegs = parsed.mediaUrls.size
-                updateProgress(tr.title, "Mengunduh header & $totalSegs segmen...", 0, indeterminate = false, force = true)
+                val headerMsg = "Mengunduh header & $totalSegs segmen..."
+                showStatusPill(headerMsg, progress = 0)
+                updateProgress(tr.title, headerMsg, 0, indeterminate = false, force = true)
 
                 val initBytes = if (parsed.initUrl.isNotBlank()) {
                     downloadBytesWithRetry(parsed.initUrl, 3)
@@ -239,7 +373,9 @@ class DownloadService : Service() {
                             downloadFileWithRetry(segUrl, segFiles[idx], 3)
                             val done = doneCount.incrementAndGet()
                             val pct = ((done * 100) / totalSegs).coerceIn(1, 99)
-                            updateProgress(tr.title, "Segmen DASH: $done/$totalSegs ($pct%)", pct, indeterminate = false)
+                            val segMsg = "Mengunduh segmen DASH: $done/$totalSegs ($pct%)"
+                            showStatusPill(segMsg, progress = pct)
+                            updateProgress(tr.title, segMsg, pct, indeterminate = false)
                         }
                     }
                 }
@@ -251,9 +387,11 @@ class DownloadService : Service() {
                 val canAssembleFlac = streamInfo != null && segFiles.isNotEmpty() && FlacDashAssembler.segmentHasMdat(segFiles[0])
 
                 if (canAssembleFlac && streamInfo != null) {
-                    updateProgress(tr.title, "Merakit FLAC & menyisipkan cover...", 99, indeterminate = true, force = true)
+                    val estBytes = segFiles.sumOf { it.length() } + (cov?.first?.size?.toLong() ?: 0L)
+                    showStatusPill("Menyimpan ke Music/Tido... 0%", progress = 0)
+                    updateProgress(tr.title, "Menyimpan ke Music/Tido... 0%", 0, indeterminate = false, force = true)
                     val fileName = "$baseName.flac"
-                    val written = writeToMusicStorage(fileName, "audio/flac", tags) { out ->
+                    savedName = writeToMusicStorage(fileName, "audio/flac", tags, estBytes, onSavePct) { out ->
                         val bytes = FlacDashAssembler.writeTaggedFlacFromDash(
                             streamInfo = streamInfo,
                             segFiles = segFiles.toList(),
@@ -264,11 +402,12 @@ class DownloadService : Service() {
                         )
                         if (bytes <= 0L) throw IllegalStateException("Audio FLAC kosong")
                     }
-                    savedName = written
                 } else {
-                    updateProgress(tr.title, "Menyimpan file audio M4A...", 99, indeterminate = true, force = true)
+                    val estBytes = initBytes.size.toLong() + segFiles.sumOf { it.length() }
+                    showStatusPill("Menyimpan ke Music/Tido... 0%", progress = 0)
+                    updateProgress(tr.title, "Menyimpan ke Music/Tido... 0%", 0, indeterminate = false, force = true)
                     val fileName = "$baseName.m4a"
-                    savedName = writeToMusicStorage(fileName, "audio/mp4", tags) { out ->
+                    savedName = writeToMusicStorage(fileName, "audio/mp4", tags, estBytes, onSavePct) { out ->
                         if (initBytes.isNotEmpty()) out.write(initBytes)
                         val buf = ByteArray(64 * 1024)
                         for (sf in segFiles) {
@@ -292,9 +431,11 @@ class DownloadService : Service() {
                 val cov = coverDeferred.await()
 
                 if (isFlac) {
-                    updateProgress(tr.title, "Menyisipkan tag & cover FLAC...", 99, indeterminate = true, force = true)
+                    val estBytes = directFile.length() + (cov?.first?.size?.toLong() ?: 0L)
+                    showStatusPill("Menyimpan ke Music/Tido... 0%", progress = 0)
+                    updateProgress(tr.title, "Menyimpan ke Music/Tido... 0%", 0, indeterminate = false, force = true)
                     val fileName = "$baseName.flac"
-                    savedName = writeToMusicStorage(fileName, "audio/flac", tags) { out ->
+                    savedName = writeToMusicStorage(fileName, "audio/flac", tags, estBytes, onSavePct) { out ->
                         val ok = FlacDashAssembler.writeTaggedFlacFromDirectFile(
                             srcFile = directFile,
                             tags = tags,
@@ -308,7 +449,10 @@ class DownloadService : Service() {
                     val isM4a = prep.isAac || (headRead >= 8 && String(head, 4, 4) == "ftyp")
                     val ext = if (isM4a) ".m4a" else ".flac"
                     val mime = if (isM4a) "audio/mp4" else "audio/flac"
-                    savedName = writeToMusicStorage("$baseName$ext", mime, tags) { out ->
+                    val estBytes = directFile.length()
+                    showStatusPill("Menyimpan ke Music/Tido... 0%", progress = 0)
+                    updateProgress(tr.title, "Menyimpan ke Music/Tido... 0%", 0, indeterminate = false, force = true)
+                    savedName = writeToMusicStorage("$baseName$ext", mime, tags, estBytes, onSavePct) { out ->
                         val buf = ByteArray(64 * 1024)
                         FileInputStream(directFile).use { inp ->
                             while (true) {
@@ -323,8 +467,9 @@ class DownloadService : Service() {
                 throw IllegalStateException("Stream audio tidak tersedia untuk diunduh")
             }
 
-            emitToast("Tersimpan di Music/Tido/$savedName")
-            postDoneNotification(tr.title, "Tersimpan di Music/Tido/$savedName", isError = false)
+            val doneMsg = "Tersimpan di Music/Tido/$savedName"
+            showStatusPill(doneMsg, progress = 100, isDone = true, autoHideMs = 3400L)
+            postDoneNotification(tr.title, doneMsg, isError = false)
         } finally {
             coverDeferred.cancel()
             runCatching { workDir.deleteRecursively() }
@@ -391,6 +536,8 @@ class DownloadService : Service() {
             val body = resp.body ?: throw IllegalStateException("Respons audio kosong")
             val total = body.contentLength()
             var received = 0L
+            var lastPillPct = -1
+            var lastPillMs = 0L
             val buf = ByteArray(64 * 1024)
             body.byteStream().use { inp ->
                 FileOutputStream(dest).use { out ->
@@ -399,11 +546,21 @@ class DownloadService : Service() {
                         if (n <= 0) break
                         out.write(buf, 0, n)
                         received += n
+                        val now = SystemClock.elapsedRealtime()
                         if (total > 0L) {
                             val pct = ((received * 100L) / total).toInt().coerceIn(0, 99)
-                            updateProgress(title, "Mengunduh audio: $pct%", pct, indeterminate = false)
-                        } else {
-                            updateProgress(title, "Mengunduh audio: ${received / 1024} KB", 0, indeterminate = true)
+                            val msg = "Mengunduh audio: $pct%"
+                            if (pct != lastPillPct && (now - lastPillMs >= 80L || pct >= 99)) {
+                                lastPillPct = pct
+                                lastPillMs = now
+                                showStatusPill(msg, progress = pct)
+                            }
+                            updateProgress(title, msg, pct, indeterminate = false)
+                        } else if (now - lastPillMs >= 160L) {
+                            lastPillMs = now
+                            val msg = "Mengunduh audio: ${received / 1024} KB"
+                            showStatusPill(msg, progress = -1)
+                            updateProgress(title, msg, 0, indeterminate = true)
                         }
                     }
                 }
@@ -435,6 +592,8 @@ class DownloadService : Service() {
         fileName: String,
         mimeType: String,
         tags: Map<String, String>,
+        expectedBytes: Long = 0L,
+        onWritePct: ((Int) -> Unit)? = null,
         writer: (OutputStream) -> Unit
     ): String {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -462,9 +621,13 @@ class DownloadService : Service() {
             } ?: throw IllegalStateException("Gagal membuat file di Music/Tido")
 
             try {
-                resolver.openOutputStream(uri, "w")?.use { out ->
-                    writer(out)
-                    out.flush()
+                resolver.openOutputStream(uri, "w")?.use { rawOut ->
+                    val counted = CountingOutputStream(
+                        BufferedOutputStream(rawOut, 64 * 1024),
+                        expectedBytes
+                    ) { pct -> onWritePct?.invoke(pct) }
+                    writer(counted)
+                    counted.flush()
                 } ?: throw IllegalStateException("Tidak bisa membuka stream penyimpanan")
 
                 val doneCv = ContentValues().apply { put(MediaStore.Audio.Media.IS_PENDING, 0) }
@@ -496,9 +659,13 @@ class DownloadService : Service() {
                 counter++
             }
             try {
-                FileOutputStream(dest).use { out ->
-                    writer(out)
-                    out.flush()
+                FileOutputStream(dest).use { rawOut ->
+                    val counted = CountingOutputStream(
+                        BufferedOutputStream(rawOut, 64 * 1024),
+                        expectedBytes
+                    ) { pct -> onWritePct?.invoke(pct) }
+                    writer(counted)
+                    counted.flush()
                 }
                 MediaScannerConnection.scanFile(this, arrayOf(dest.absolutePath), arrayOf(mimeType), null)
                 return dest.name
@@ -530,7 +697,7 @@ class DownloadService : Service() {
 
     private fun updateProgress(title: String, text: String, pct: Int, indeterminate: Boolean, force: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
-        if (!force && pct < 99 && (now - lastNotifyMs) < 250L && kotlin.math.abs(pct - lastNotifyPct) < 3) {
+        if (!force && pct < 99 && (now - lastNotifyMs) < 250L && abs(pct - lastNotifyPct) < 3) {
             return
         }
         lastNotifyMs = now
@@ -628,6 +795,38 @@ class DownloadService : Service() {
         private val pendingIds = HashSet<String>()
         private var workerRunning = false
         private val doneNotifCounter = AtomicInteger(0)
+
+        private val mainHandler = Handler(Looper.getMainLooper())
+        private val hidePillRunnable = Runnable {
+            val cur = statusPillState.value
+            if (cur.visible) {
+                statusPillState.value = cur.copy(visible = false)
+            }
+        }
+
+        val statusPillState = mutableStateOf(DownloadPillState())
+
+        fun showStatusPill(
+            text: String,
+            progress: Int = -1,
+            isDone: Boolean = false,
+            isError: Boolean = false,
+            autoHideMs: Long = 0L
+        ) {
+            mainHandler.post {
+                mainHandler.removeCallbacks(hidePillRunnable)
+                statusPillState.value = DownloadPillState(
+                    visible = true,
+                    text = text,
+                    progress = progress,
+                    isDone = isDone,
+                    isError = isError
+                )
+                if (autoHideMs > 0L) {
+                    mainHandler.postDelayed(hidePillRunnable, autoHideMs)
+                }
+            }
+        }
 
         @Volatile var sharedApi: TidoApiClient? = null
         @Volatile var ownerHash: Int = 0

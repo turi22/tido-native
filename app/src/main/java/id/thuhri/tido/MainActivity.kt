@@ -79,6 +79,13 @@ import id.thuhri.tido.ui.theme.TidoDeviceTier
 import id.thuhri.tido.ui.theme.TidoTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 
 class MainActivity : AppCompatActivity() {
 
@@ -992,6 +999,23 @@ private fun TidoAppRoot(
                 },
                 onClose = { showQualitySheet = false }
             )
+        }
+
+        val dlPill = id.thuhri.tido.DownloadService.statusPillState.value
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .padding(top = 56.dp, start = 16.dp, end = 16.dp),
+            contentAlignment = Alignment.TopEnd
+        ) {
+            AnimatedVisibility(
+                visible = dlPill.visible,
+                enter = fadeIn() + slideInVertically { -it / 2 },
+                exit = fadeOut() + slideOutVertically { -it / 2 }
+            ) {
+                id.thuhri.tido.DownloadProgressPill(dlPill)
+            }
         }
 
         SheetOverlay(visible = showAccountSheet, onDismiss = { showAccountSheet = false }) {
