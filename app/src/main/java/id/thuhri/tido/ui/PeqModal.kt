@@ -2390,7 +2390,6 @@ private fun PeqBandCard(
 }
 
 @Composable
-@Composable
 private fun PeqSectionBox(
     content: @Composable () -> Unit
 ) {
@@ -2674,7 +2673,6 @@ private fun PeqAddBandCard(
     }
 }
 
-@Composable
 @Composable
 private fun PeqMiniMapNavigator(
     listState: androidx.compose.foundation.lazy.LazyListState,
