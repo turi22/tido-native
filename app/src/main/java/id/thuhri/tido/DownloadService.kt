@@ -226,7 +226,7 @@ fun DownloadProgressPill(
                         val cutX = (size.width * animFrac.value).coerceIn(0f, size.width)
                         if (cutX > 0.5f) {
                             clipRect(left = 0f, top = 0f, right = cutX, bottom = size.height) {
-                                drawContent()
+                                this@drawWithContent.drawContent()
                                 if (cutX < size.width - 1f) {
                                     drawLine(
                                         color = edgeColor,
