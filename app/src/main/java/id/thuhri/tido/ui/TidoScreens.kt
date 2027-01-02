@@ -214,13 +214,13 @@ fun AmbientBackdropLayer(ambient: AmbientBackdrop?, solidLite: Boolean) {
                     bitmap = glowBmp,
                     contentDescription = null,
                     contentScale = ContentScale.Crop,
+                    alpha = 0.26f,
                     filterQuality = FilterQuality.Low,
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer {
                             scaleX = 1.66f
                             scaleY = 1.66f
-                            alpha = 0.26f
                         }
                 )
             } else {
@@ -1567,11 +1567,7 @@ fun FullPlayerOverlay(
                 alpha = 1f
             )
         }
-        val dur = durationProvider().coerceAtLeast(1L)
-        val pos = positionProvider().coerceIn(0L, dur)
-        var dragging by remember { mutableStateOf(false) }
-        var dragPos by remember { mutableFloatStateOf(0f) }
-        val sliderVal = if (dragging) dragPos else (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+
 
         val blurFpBg = showMoreModal && !solidLite && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S
         Box(modifier = Modifier.fillMaxSize()) {
@@ -1795,7 +1791,7 @@ fun FullPlayerOverlay(
                 HorizontalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxWidth().weight(1f),
-                    beyondBoundsPageCount = 1
+                    beyondBoundsPageCount = 0
                 ) { page ->
                     if (page == 0) {
                         val accentGlow = accent
@@ -1942,6 +1938,14 @@ fun FullPlayerOverlay(
                             val thumbDp = if (landscape) 5.2.dp else 5.8.dp
                             val haloDp = if (landscape) 11.dp else 12.5.dp
                             val timeFont = if (landscape) 10.5.sp else 11.5.sp
+                            val curPosProv by rememberUpdatedState(positionProvider)
+                            val curDurProv by rememberUpdatedState(durationProvider)
+                            val dur by remember { derivedStateOf { curDurProv().coerceAtLeast(1L) } }
+                            val posSec by remember { derivedStateOf { curPosProv().coerceIn(0L, dur) / 1000L } }
+                            val posDisplayMs = posSec * 1000L
+                            var dragging by remember { mutableStateOf(false) }
+                            var dragPos by remember { mutableFloatStateOf(0f) }
+                            val sliderVal = if (dragging) dragPos else (posDisplayMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
 
                             Box(
                                 modifier = Modifier.fillMaxWidth().height(barH),
@@ -2012,7 +2016,7 @@ fun FullPlayerOverlay(
                                 )
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(formatDurationMs(if (dragging) (dragPos * dur).toLong() else pos), fontSize = timeFont, color = TidoColors.TextMuted)
+                                Text(formatDurationMs(if (dragging) (dragPos * dur).toLong() else posDisplayMs), fontSize = timeFont, color = TidoColors.TextMuted)
                                 Text(formatDurationMs(dur), fontSize = timeFont, color = TidoColors.TextMuted)
                             }
                         }
@@ -2373,14 +2377,14 @@ fun FullPlayerOverlay(
                                                 )
                                             }
                                         }
-                                        FpLyricsVizStrip(
+                                        FpLyricsVizStripSlot(
                                             visible = visible,
                                             stripMode = stripMode,
                                             isPlaying = state.isPlaying,
                                             currentTrackId = track.id,
                                             lyrics = lyrics,
                                             lyricsLoading = lyricsLoading,
-                                            posMs = pos,
+                                            posProvider = positionProvider, durProvider = durationProvider,
                                             accentColor = accent,
                                             softColor = accentSoft,
                                             onOpenLyrics = onOpenLyrics,
@@ -2421,14 +2425,14 @@ fun FullPlayerOverlay(
                                     Text(state.errorMessage, color = Color(0xFFFCA5A5), fontSize = 12.sp, maxLines = 2, modifier = Modifier.padding(top = 6.dp))
                                 }
                                 Spacer(Modifier.height(10.dp))
-                                FpLyricsVizStrip(
+                                FpLyricsVizStripSlot(
                                     visible = visible,
                                     stripMode = stripMode,
                                     isPlaying = state.isPlaying,
                                     currentTrackId = track.id,
                                     lyrics = lyrics,
                                     lyricsLoading = lyricsLoading,
-                                    posMs = pos,
+                                    posProvider = positionProvider, durProvider = durationProvider,
                                     accentColor = accent,
                                     softColor = accentSoft,
                                     onOpenLyrics = onOpenLyrics,
@@ -2558,6 +2562,39 @@ fun FullPlayerOverlay(
             }
         }
     }
+}
+
+@Composable
+private fun FpLyricsVizStripSlot(
+    visible: Boolean,
+    stripMode: String,
+    isPlaying: Boolean,
+    currentTrackId: String,
+    lyrics: LyricsData?,
+    lyricsLoading: Boolean,
+    posProvider: () -> Long,
+    durProvider: () -> Long,
+    accentColor: Color,
+    softColor: Color,
+    onOpenLyrics: () -> Unit,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false
+) {
+    val posMs = if (stripMode == "viz") 0L else posProvider().coerceIn(0L, durProvider().coerceAtLeast(1L))
+    FpLyricsVizStrip(
+        visible = visible,
+        stripMode = stripMode,
+        isPlaying = isPlaying,
+        currentTrackId = currentTrackId,
+        lyrics = lyrics,
+        lyricsLoading = lyricsLoading,
+        posMs = posMs,
+        accentColor = accentColor,
+        softColor = softColor,
+        onOpenLyrics = onOpenLyrics,
+        modifier = modifier,
+        compact = compact
+    )
 }
 
 @Composable
@@ -5039,44 +5076,28 @@ private fun QueueEqBars(
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "qEq")
-    val b0 by transition.animateFloat(
-        initialValue = 0.32f,
-        targetValue = 0.72f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(430, easing = androidx.compose.animation.core.LinearEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "b0"
-    )
-    val b1 by transition.animateFloat(
-        initialValue = 0.96f,
-        targetValue = 0.38f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(540, easing = androidx.compose.animation.core.LinearEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "b1"
-    )
-    val b2 by transition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 0.90f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(470, easing = androidx.compose.animation.core.LinearEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "b2"
-    )
-    val b3 by transition.animateFloat(
-        initialValue = 0.62f,
-        targetValue = 0.28f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(590, easing = androidx.compose.animation.core.LinearEasing),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
-        ),
-        label = "b3"
-    )
-    val levels = if (playing) listOf(b0, b1, b2, b3) else listOf(0.42f, 0.86f, 0.64f, 0.34f)
+    val qEqFrames = remember {
+        listOf(
+            listOf(0.32f, 0.94f, 0.46f, 0.62f),
+            listOf(0.48f, 0.74f, 0.64f, 0.48f),
+            listOf(0.68f, 0.52f, 0.86f, 0.34f),
+            listOf(0.58f, 0.40f, 0.78f, 0.44f),
+            listOf(0.44f, 0.64f, 0.58f, 0.58f),
+            listOf(0.36f, 0.84f, 0.42f, 0.70f)
+        )
+    }
+    var qEqStep by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(playing) {
+        if (!playing) {
+            qEqStep = 0
+            return@LaunchedEffect
+        }
+        while (true) {
+            kotlinx.coroutines.delay(120L)
+            qEqStep = (qEqStep + 1) % qEqFrames.size
+        }
+    }
+    val levels = if (playing) qEqFrames[qEqStep] else listOf(0.42f, 0.86f, 0.64f, 0.34f)
     androidx.compose.foundation.Canvas(modifier = modifier) {
         val barW = size.width * 0.16f
         val gap = (size.width - barW * 4f) / 3f
