@@ -413,7 +413,7 @@ class DownloadService : Service() {
 
     private fun fetchCover(rawUrl: String): Pair<ByteArray, String?>? {
         if (rawUrl.isBlank()) return null
-        val fullUrl = api.resolveUrl(rawUrl)
+        val fullUrl = TidoApiClient.resolveUrl(rawUrl)
         return try {
             val shortClient = clientFor(fullUrl).newBuilder()
                 .connectTimeout(8, TimeUnit.SECONDS)
