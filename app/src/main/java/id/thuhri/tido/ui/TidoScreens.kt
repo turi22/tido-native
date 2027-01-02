@@ -151,6 +151,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.text.TextLayoutResult
 import id.thuhri.tido.data.LyricLine
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
@@ -3665,7 +3666,7 @@ private fun WipeLyricText(
                                 fullBottom = rectBottom
                             } else {
                                 if (fullTop >= 0f) {
-                                    androidx.compose.ui.graphics.drawscope.clipRect(
+                                    clipRect(
                                         left = 0f,
                                         top = fullTop,
                                         right = size.width,
@@ -3678,7 +3679,7 @@ private fun WipeLyricText(
                                 if (hasAny && anyStarted) {
                                     val cx = cutX.coerceIn(0f, size.width)
                                     if (!isRtl && cx > 0.5f) {
-                                        androidx.compose.ui.graphics.drawscope.clipRect(
+                                        clipRect(
                                             left = 0f,
                                             top = rectTop,
                                             right = cx,
@@ -3687,7 +3688,7 @@ private fun WipeLyricText(
                                             this@drawWithContent.drawContent()
                                         }
                                     } else if (isRtl && cx < size.width - 0.5f) {
-                                        androidx.compose.ui.graphics.drawscope.clipRect(
+                                        clipRect(
                                             left = cx,
                                             top = rectTop,
                                             right = size.width,
@@ -3701,7 +3702,7 @@ private fun WipeLyricText(
                         }
 
                         if (fullTop >= 0f) {
-                            androidx.compose.ui.graphics.drawscope.clipRect(
+                            clipRect(
                                 left = 0f,
                                 top = fullTop,
                                 right = size.width,
