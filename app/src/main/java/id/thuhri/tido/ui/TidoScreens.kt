@@ -3548,26 +3548,29 @@ fun LyricsOverlay(
             }
         }
 
+        val accent = remember(ambient) { eqAccentColor(ambient) }
+        val accentSoft = remember(ambient) { fpAccentSoftColor(ambient) }
+
         val badgeBg = when {
-            loading -> Color(0x2938BDF8)
+            loading -> accent.copy(alpha = 0.20f)
             isWordMode -> Color(0x2EFB923C)
-            hasSynced -> Color(0x2938BDF8)
+            hasSynced -> accent.copy(alpha = 0.20f)
             isEmpty -> Color(0x2994A3B8)
-            else -> Color(0x2938BDF8)
+            else -> accent.copy(alpha = 0.20f)
         }
         val badgeBorder = when {
-            loading -> Color(0x4D38BDF8)
+            loading -> accent.copy(alpha = 0.42f)
             isWordMode -> Color(0x57FB923C)
-            hasSynced -> Color(0x4D38BDF8)
+            hasSynced -> accent.copy(alpha = 0.42f)
             isEmpty -> Color(0x5794A3B8)
-            else -> Color(0x4D38BDF8)
+            else -> accent.copy(alpha = 0.42f)
         }
         val badgeText = when {
-            loading -> Color(0xFFBAE6FD)
+            loading -> accentSoft
             isWordMode -> Color(0xFFFDBA74)
-            hasSynced -> Color(0xFF7DD3FC)
+            hasSynced -> accentSoft
             isEmpty -> Color(0xFFCBD5E1)
-            else -> Color(0xFF7DD3FC)
+            else -> accentSoft
         }
         val badgeLabel = when {
             prefClean.isNotEmpty() -> lyrSourceLabel(prefClean).uppercase()
@@ -3636,14 +3639,14 @@ fun LyricsOverlay(
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(999.dp))
-                                    .background(Color(0x3838BDF8))
-                                    .border(1.dp, Color(0x8838BDF8), RoundedCornerShape(999.dp))
+                                    .background(accent.copy(alpha = 0.26f))
+                                    .border(1.dp, accent.copy(alpha = 0.56f), RoundedCornerShape(999.dp))
                                     .clickable { showSourcePop = !showSourcePop }
                                     .padding(horizontal = 8.dp, vertical = 5.dp)
                             ) {
                                 Text(
                                     text = fmtLyrOffset(offsetSec),
-                                    color = Color(0xFFBAE6FD),
+                                    color = accentSoft,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -3892,8 +3895,21 @@ fun LyricsOverlay(
                         .fillMaxWidth(0.84f)
                         .heightIn(max = 520.dp)
                         .clip(RoundedCornerShape(16.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xEB131A2D), Color(0xEA0B101D))))
-                        .border(1.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(16.dp))
+                        .background(Color(0xF50B0C10))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(
+                                    accent.copy(alpha = 0.18f),
+                                    accent.copy(alpha = 0.05f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                        .border(
+                            1.dp,
+                            Brush.linearGradient(listOf(accent.copy(alpha = 0.34f), Color.White.copy(alpha = 0.14f))),
+                            RoundedCornerShape(16.dp)
+                        )
                         .clickable(interactionSource = consumePop, indication = null) {}
                         .padding(11.dp)
                         .verticalScroll(rememberScrollState()),
@@ -3912,10 +3928,10 @@ fun LyricsOverlay(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(9.dp))
-                            .background(if (autoActive) Color(0x4738BDF8) else Color.White.copy(alpha = 0.05f))
+                            .background(if (autoActive) accent.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.04f))
                             .border(
                                 1.dp,
-                                if (autoActive) Color(0x9938BDF8) else Color.White.copy(alpha = 0.12f),
+                                if (autoActive) accent.copy(alpha = 0.56f) else Color.White.copy(alpha = 0.12f),
                                 RoundedCornerShape(9.dp)
                             )
                             .clickable {
@@ -3928,7 +3944,7 @@ fun LyricsOverlay(
                     ) {
                         Text(
                             text = "Auto",
-                            color = Color.White.copy(alpha = 0.95f),
+                            color = if (autoActive) accentSoft else Color.White.copy(alpha = 0.92f),
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -3938,7 +3954,7 @@ fun LyricsOverlay(
                             } else {
                                 "Terbaik otomatis"
                             },
-                            color = Color.White.copy(alpha = 0.74f),
+                            color = if (autoActive) accentSoft.copy(alpha = 0.85f) else Color.White.copy(alpha = 0.70f),
                             fontSize = 10.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -3960,15 +3976,15 @@ fun LyricsOverlay(
                                             .clip(RoundedCornerShape(9.dp))
                                             .background(
                                                 when {
-                                                    isActive -> Color(0x4738BDF8)
+                                                    isActive -> accent.copy(alpha = 0.30f)
                                                     else -> Color.White.copy(alpha = 0.04f)
                                                 }
                                             )
                                             .border(
                                                 1.dp,
                                                 when {
-                                                    isActive -> Color(0x9938BDF8)
-                                                    isCurrent -> Color(0x8038BDF8)
+                                                    isActive -> accent.copy(alpha = 0.58f)
+                                                    isCurrent -> accent.copy(alpha = 0.50f)
                                                     else -> Color.White.copy(alpha = 0.12f)
                                                 },
                                                 RoundedCornerShape(9.dp)
@@ -3982,7 +3998,7 @@ fun LyricsOverlay(
                                     ) {
                                         Text(
                                             text = src.label,
-                                            color = if (isActive) Color.White else Color.White.copy(alpha = 0.92f),
+                                            color = if (isActive) accentSoft else Color.White.copy(alpha = 0.92f),
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
                                             maxLines = 1,
@@ -3992,7 +4008,7 @@ fun LyricsOverlay(
                                         if (isCurrent) {
                                             Text(
                                                 text = " •",
-                                                color = Color(0xFF7DD3FC),
+                                                color = accentSoft,
                                                 fontSize = 12.sp,
                                                 fontWeight = FontWeight.Bold
                                             )
@@ -4022,10 +4038,10 @@ fun LyricsOverlay(
                         Box(
                             modifier = Modifier
                                 .clip(RoundedCornerShape(999.dp))
-                                .background(if (nonzero) Color(0x4738BDF8) else Color.White.copy(alpha = 0.06f))
+                                .background(if (nonzero) accent.copy(alpha = 0.28f) else Color.White.copy(alpha = 0.05f))
                                 .border(
                                     1.dp,
-                                    if (nonzero) Color(0x9438BDF8) else Color.White.copy(alpha = 0.14f),
+                                    if (nonzero) accent.copy(alpha = 0.55f) else Color.White.copy(alpha = 0.14f),
                                     RoundedCornerShape(999.dp)
                                 )
                                 .clickable { onOffsetChange(0.0) }
@@ -4033,7 +4049,7 @@ fun LyricsOverlay(
                         ) {
                             Text(
                                 text = fmtLyrOffset(offsetSec),
-                                color = if (nonzero) Color(0xFFBAE6FD) else Color.White.copy(alpha = 0.90f),
+                                color = if (nonzero) accentSoft else Color.White.copy(alpha = 0.92f),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
                             )
